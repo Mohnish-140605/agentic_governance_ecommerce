@@ -1,420 +1,482 @@
-# Cairn · Governed Agentic E-Commerce Platform
+<div align="center">
 
+# 🪨 Cairn — Governed Agentic E-Commerce Platform
 
+**An enterprise-grade agentic e-commerce system where autonomous AI shopping is strictly governed by deterministic rule engines, cryptographic receipts, and human-in-the-loop safeguards.**
 
-**An enterprise-grade agentic e-commerce platform where autonomous AI shopping delegation is strictly governed by deterministic rule engines, client-signed constraints, cryptographic state verification, and human-in-the-loop safeguards.**
-
-[![GitHub Repo](https://img.shields.io/badge/GitHub-Repository-181717?style=flat&logo=github&logoColor=white)](https://github.com/Mohnish-140605/agentic_governance_ecommerce)
-[![Test Suite](https://img.shields.io/badge/Tests-37%2F37%20Passed%20(100%25)-brightgreen?style=flat&logo=pytest&logoColor=white)](https://github.com/Mohnish-140605/agentic_governance_ecommerce)
+[![Tests](https://img.shields.io/badge/Tests-47%2F47%20Passed-brightgreen?style=flat&logo=pytest&logoColor=white)](https://github.com/Mohnish-140605/agentic_governance_ecommerce)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-19.3-61DAFB?style=flat&logo=react&logoColor=black)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-8.3-646CFF?style=flat&logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
-[![Oxlint](https://img.shields.io/badge/Linter-Oxlint%20Clean-orange?style=flat)](https://oxc.rs/)
-[![Governance](https://img.shields.io/badge/Governance-Deterministic%20Interception-blueviolet?style=flat)](#architecture--governance-pipeline)
-[![Zero Dark Patterns](https://img.shields.io/badge/UX-Zero_Dark_Patterns-2D5A27?style=flat)](#design-principles)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Governance](https://img.shields.io/badge/Governance-Deterministic%20Interception-blueviolet?style=flat)](#-governance-pipeline)
 
-[Visual Tour & App Screenshots](#-visual-tour--application-screenshots) • [System Architecture](#-system-architecture) • [Key Capabilities](#-key-capabilities) • [Empirical Results & Telemetry](#-empirical-results--telemetry) • [Quick Start](#-quick-start-guide) • [Engineering Audit & Scope](#-engineering-audit--honesty-declaration)
+[Screenshots](#-visual-tour) · [Architecture](#-architecture) · [Tech Stack](#-tech-stack) · [Quick Start](#-quick-start) · [Project Structure](#-project-structure) · [Tests](#-test-results)
 
 </div>
 
 ---
 
-## 📸 Visual Tour & Application Screenshots
+## 🧭 What is Cairn?
 
-The high-resolution captures below document the live dual-portal implementation of **Cairn**, highlighting its end-to-end shopping journey, multi-agent negotiation, deterministic safeguards, and merchant operations. All captures are maintained in the [`screenshot_of_app/`](screenshot_of_app/) directory.
+Cairn is a research prototype demonstrating **safe, governed, agentic commerce**. A buyer speaks naturally to Aria (an AI shopping agent powered by a local LLM via Ollama). Aria proposes purchases — but *never* settles them. Every proposal flows through a deterministic governance engine that enforces spending ceilings, checks anti-surge pricing, risk-scores the transaction, and either auto-approves within safe thresholds or routes to a human-in-the-loop buffer.
+
+The merchant side is a full Seller Studio: PDF catalog ingestion, real-time order inbox, settlement escrow, and SLA telemetry.
+
+**Key design insight:** AI proposes → deterministic rules enforce → humans decide.
 
 ---
 
-### Phase 1: Portal Gate & Secure Authentication
+## 📸 Visual Tour
 
-Separates the consumer shopping experience from merchant operations with strict credential isolation, role guards, and modern authentication methods (Google OAuth, WebAuthn passkeys, and sandboxed demo modes).
+### Role Gateway & Authentication
 
-| Screen | Description & Governance Role |
+| Screen | Description |
 |---|---|
-| **1. Dual-Persona Role Gateway**<br>![Role Selection](screenshot_of_app/cairn_homepage_merchant_buyer.png) | **Portal Separation Checkpoint**: High-level gateway routing users to either the Buyer Experience (Aria AI) or Merchant Studio with zero session bleed. |
-| **2. Buyer Multi-Factor Authentication**<br>![Buyer Sign-In](screenshot_of_app/cairn_buyer_login.png) | **Identity Access Management**: Offers Google OAuth 2.0, biometric passkey / WebAuthn authentication, and local sandbox demo profiles. |
-| **3. Google Identity Services (GIS)**<br>![Google OAuth](screenshot_of_app/cairn_google_auth_buyer.png) | **Direct OAuth Integration**: Standard GIS pop-up credential federator linking verified profile data directly to buyer policy state. |
+| **Dual-Portal Landing** ![Landing](screenshot_of_app/cairn_homepage_merchant_buyer.png) | High-level gateway separating Buyer (Aria AI) and Merchant Studio with zero session bleed. |
+| **Buyer Authentication** ![Buyer Login](screenshot_of_app/cairn_buyer_login.png) | Multi-factor login: Google OAuth 2.0, WebAuthn passkey, or sandboxed demo profiles. |
+| **Google OAuth Integration** ![Google Auth](screenshot_of_app/cairn_google_auth_buyer.png) | Standard GIS popup federating verified identity directly to buyer policy state. |
 
----
+### Buyer — Aria Agent & Catalog Discovery
 
-### Phase 2: Ambient Intent & Conversational Agent (`Aria`)
-
-Aria acts as a personal shopping agent that understands conversational nuances, searches catalogs, and structures proposals—while being strictly quarantined from financial settlement.
-
-| Screen | Description & Governance Role |
+| Screen | Description |
 |---|---|
-| **4. Buyer Explore & Catalog**<br>![Buyer Explore](screenshot_of_app/cairn_buyer_homepage_chat.png) | **Ambient Product Discovery**: Natural language prompt input, suggested search queries, and curated slow-living catalog with real-time stock indicators. |
-| **5. Governed Agentic Chat**<br>![Governed Chat](screenshot_of_app/cairn_chat_governance.png) | **Quarantined Intent Parsing**: Conversational UI where Aria extracts specifications and checks candidate items against pre-set client policies before proposing. |
-| **6. Multi-Agent Proposal Card**<br>![Agent Proposals](screenshot_of_app/cairn_dashboard_proposal.png) | **Autonomous Proposal Breakdown**: Rich interactive recommendation cards detailing price, specifications, acoustics, and governance clearance status. |
+| **Buyer Explore Home** ![Buyer Explore Home](screenshot_of_app/cairn_buyer_explore_home.png) | Personalized greeting, Aria natural-language prompt bar, quick intent chips, and category-filtered merchant catalog recommendations. |
+| **Aria Shopping Assistant** ![Aria Assistant](screenshot_of_app/cairn_aria_assistant_chat.png) | Conversational drawer with shared governance banner, quick access to Safeguards & Caps, and real-time governed search feedback. |
+| **Governed Agentic Chat** ![Governed Order Chat](screenshot_of_app/cairn_aria_governed_order_chat.png) | Displays `ARIA Q&A · OLLAMA` and `cairn-deterministic-fallback` status, search-only guardrails, and live cap/threshold footer (`₹50,000` cap · `₹1,00,000` auto-approval). |
+| **Multi-Seller Catalog Comparison** ![Multi-Seller Comparison](screenshot_of_app/cairn_multi_seller_catalog_comparison.png) | Side-by-side merchant offers (`TechHub Indiranagar`, `Byte Bazaar HSR`, `ElectroMart`) with inline deterministic `Rule estimate` warnings before ordering. |
 
----
+### Deterministic Safeguards & Order Settlement
 
-### Phase 3: Deterministic Safeguards & Order Settlement
-
-Where probabilistic AI ends and hard deterministic code takes over. No purchase is executed without passing policy limits, risk scoring, and human authorization.
-
-| Screen | Description & Governance Role |
+| Screen | Description |
 |---|---|
-| **7. "Needs-OK" Interactive Pre-Approval**<br>![Pre-Approval Holding Buffer](screenshot_of_app/cairn_buying_pre_approval.png) | **Human-in-the-Loop Buffer**: Triggered automatically when an order exceeds the auto-approval threshold. Features an interactive approval slider and 15-min tranquility hold. |
-| **8. Rule Breach Interception & Alternatives**<br>![Rule Interception](screenshot_of_app/cairn_no_approval_screen.png) | **Graceful Auto-Rejection**: When an item violates budget ceilings, Aria blocks execution, displays human-readable reasons, and suggests within-budget alternatives. |
-| **9. Deterministic Order Execution**<br>![Order Execution](screenshot_of_app/cairn_execution.png) | **Cryptographic Settlement**: Direct checkout produces an immutable 3-Stamp Trust Receipt with SHA-256 state hashing and verified vendor routing. |
-| **10. Buyer Order History & Tranquility Hold**<br>![Buyer Orders](screenshot_of_app/cairn_buyer_my_order.png) | **Live Tracking & 1-Click Cancel**: Tracks active orders with real-time tranquility countdowns, tracking references, and zero-fee cancellation release. |
+| **"Needs-OK" Pre-Approval Buffer** ![Pre-Approval](screenshot_of_app/cairn_buying_pre_approval.png) | Triggered when order exceeds the auto-approval threshold. 15-min tranquility hold with interactive approval slider. |
+| **Rule Breach Interception** ![Rule Breach](screenshot_of_app/cairn_no_approval_screen.png) | Graceful auto-rejection: blocks execution, displays human-readable reasons, suggests within-budget alternatives. |
+| **Trust Receipt + Order Execution** ![Execution](screenshot_of_app/cairn_execution.png) | Immutable 3-Stamp Trust Receipt with SHA-256 state hash and verified vendor routing. |
+| **Order Sanctuary (My Orders)** ![Order Sanctuary](screenshot_of_app/cairn_buyer_order_sanctuary.png) | Deterministic Acquisition Ledger with 5-stage fulfillment tracker (`Placed → Confirmed → Preparing → Dispatched → Delivered`), Trust Ledger `#CRN-59679` (Budget/Approval/Seller stamps), and full receipt view. |
 
----
+### Buyer Policy Controls
 
-### Phase 4: Buyer Policy Tuning & Governance Rules
-
-Buyers retain complete agency over their AI delegate through transparent, granular policy controls.
-
-| Screen | Description & Governance Role |
+| Screen | Description |
 |---|---|
-| **11. Buyer Settings & Preferences**<br>![Buyer Settings](screenshot_of_app/cairn_buyer_setting.png) | **Personal Configuration**: Delivery addresses, notification sound toggles (browser audio-gesture compliant), and session preferences. |
-| **12. Spending Safeguards Control Center**<br>![Spending Safeguards](screenshot_of_app/cairn_buyer_limit_setting.png) | **Deterministic Rule Sandbox**: Set monthly spending ceilings, single-order auto-approval thresholds, tranquility durations, and price-surge policies. |
+| **Buyer Settings** ![Settings](screenshot_of_app/cairn_buyer_setting.png) | Delivery addresses, notifications, session preferences. |
+| **Spending Rules & Guardrails** ![Spending Rules](screenshot_of_app/cairn_buyer_spending_rules.png) | Configure single-order approval thresholds (`₹25,000` Conservative / `₹1,00,000` Balanced / `₹1,50,000` Relaxed), Guardrail 03 (15-minute Hold & Review Tranquility Window), and Guardrail 04 (budget-breach alternative handling). |
 
----
+### Merchant Studio
 
-### Phase 5: Merchant Studio & Operational Governance
-
-A dedicated portal for artisan partners and OEM merchants to manage catalogs, fulfill orders, review escrow settlements, and monitor store compliance.
-
-| Screen | Description & Governance Role |
+| Screen | Description |
 |---|---|
-| **13. Merchant Studio Authentication**<br>![Merchant Login](screenshot_of_app/cairn_merchant_login.png) | **Vendor Access Gate**: Authenticated login for store managers with persistent vendor identity. |
-| **14. Merchant Operational Dashboard**<br>![Merchant Dashboard](screenshot_of_app/cairn_merchant_dashboard.png) | **Command Center**: Real-time sales telemetry, active inventory status, incoming orders stream, and PDF catalog ingestion status. |
-| **15. Merchant Order Processing Pipeline**<br>![Merchant Orders](screenshot_of_app/cairn_all_orders_buyer_order.png) | **Lifecycle Management**: View allocated orders, accept/prepare requests, review customer fulfillment deadlines, and handle reassignments. |
-| **16. Settlement Escrow & Recent Transactions**<br>![Merchant Transactions](screenshot_of_app/cairn_merchant_recent_transaction.png) | **Cryptographic Ledger**: Detailed settlement log displaying release times, payment escrow states, and canonical transaction hashes. |
-| **17. Order Dispatch & Fulfillment Tracking**<br>![Merchant Dispatch](screenshot_of_app/cairn_merchant_dispatched.png) | **Carrier Verification**: Dispatch modal requiring carrier assignment and tracking reference, instantly synced to buyer view via SSE. |
-| **18. Store Health Telemetry & SLA Audit**<br>![Store Health Audit](screenshot_of_app/cairn_merchant_store_aduit_with_execution.png) | **Governance Compliance Telemetry**: Real-time evaluation of Store Authority (100%), Routing (Direct OEM), Governance P95 Latency (<15ms), and Audit Completeness. |
+| **Merchant Authentication** ![Merchant Login](screenshot_of_app/cairn_merchant_login.png) | Vendor access gate with persistent vendor identity binding. |
+| **Store Overview & KPIs** ![Store Overview](screenshot_of_app/cairn_merchant_store_overview.png) | Personalized Merchant Studio (`VEN-BLR-001`) with live store data, Order Value (`₹47,490`), Orders (`5`), Active Listings (`254`), and Average Order (`₹9,498`). |
+| **Store Order Activity** ![Store Order Activity](screenshot_of_app/cairn_merchant_order_activity.png) | Vendor Order Inbox with store selector (`TechHub Indiranagar`), status filter pills (`All activity`, `Needs action`, `Accepted / preparing`, `Shipped / delivered`), and fulfillment tracking. |
+| **Products & Inventory** ![Products and Inventory](screenshot_of_app/cairn_merchant_products_inventory.png) | Merchant catalog summary alongside searchable 254-listing inventory with inline unit stock and price editing. |
+| **Merchant Intelligence** ![Merchant Intelligence](screenshot_of_app/cairn_merchant_intelligence.png) | Automated Listing Quality checks and Sales & Inventory restock / top-seller insights derived from live listings and orders. |
+| **Store Performance & Revenue** ![Store Performance](screenshot_of_app/cairn_merchant_store_performance.png) | 30-day Order Analytics chart paired with Revenue Dashboard (Estimated Net Value, Pending, 2.5% Estimated Fee, Assigned Orders, and Recent Order Activity). |
+| **Buyer Orders & Escrow (Actionable)** ![Buyer Orders Action](screenshot_of_app/cairn_merchant_buyer_orders_action.png) | Merchant Order Records with granular status tabs (`Awaiting vendor`, `Acknowledged`, `Accepted`, `Preparing`, `Dispatched`, `Delivered`, `Declined`, `Cancelled`) and 1-click `Mark dispatched`. |
+| **Dispatch Confirmation** ![Buyer Orders Dispatched](screenshot_of_app/cairn_merchant_buyer_orders_dispatched.png) | Real-time order status transition to `Dispatched` with confirmation toast and synced buyer-side tracking. |
+| **Store Health & Audit** ![Store Health & Audit](screenshot_of_app/cairn_merchant_store_health_audit.png) | Governance Evaluation Summary (`3,216` evaluations, `3,149` auto-executed, `67` blocked, `1.5` avg risk score) and full `SHA-256` audit records. |
+| **Governance & SLA Telemetry** ![Governance & SLA](screenshot_of_app/cairn_merchant_governance_sla.png) | Platform-wide Proposal Decisions paired with live Backend Telemetry Service-Level Objectives (`0.43 ms` Governance p95, `6.21 s` LLM p95, `100%` Structured validity, `100%` Governance enforced, `100%` Audit completeness). |
 
 ---
 
-## 🏛️ System Architecture
-
-Cairn decouples conversational intelligence from financial settlement through a strict four-layer architecture:
+## 🏛️ Architecture
 
 ```
-                      ┌─────────────────────────────────────────┐
-                      │              USER INTENT                │
-                      │  "Find me an ergonomic oak study chair" │
-                      └────────────────────┬────────────────────┘
-                                           │
-                                           ▼
-                      ┌─────────────────────────────────────────┐
-                      │    ARIA BUYER AGENT (LangGraph + LLM)   │
-                      │  • Parses semantic intent & attributes  │
-                      │  • Quarantined from settlement APIs     │
-                      │  • Fallback to deterministic parser     │
-                      └────────────────────┬────────────────────┘
-                                           │ Formats PurchaseProposal
-                                           ▼
-                      ┌─────────────────────────────────────────┐
-                      │      DETERMINISTIC GOVERNANCE ENGINE    │
-                      │  • Monthly spending ceiling check       │
-                      │  • Single-order threshold verification  │
-                      │  • Anti-arbitrage price surge (>15%)    │
-                      │  • 0-100 composite risk scoring         │
-                      └──────────────┬──────────────────┬───────┘
-                                     │                  │
-                      [Within Rules] │                  │ [Rule Triggered / Breach]
-                                     ▼                  ▼
-┌───────────────────────────────────────────────┐  ┌─────────────────────────────────┐
-│              ORDER EXECUTION GATE             │  │        SAFE HOLD BUFFER         │
-│  • 3-Stamp Trust Receipt Generation           │  │  • "Needs-OK" Approval State    │
-│  • Canonical HMAC / SHA-256 State Hashing     │  │  • Within-budget alternatives   │
-│  • 15-Minute Tranquility Hold Buffer          │  │  • One-click limit adjustment   │
-└──────────────────────┬────────────────────────┘  └─────────────────────────────────┘
-                       │
-                       ▼
-┌───────────────────────────────────────────────┐
-│        MARKETPLACE ALLOCATION & FULFILLMENT   │
-│  • Haversine distance-ranked vendor matching  │
-│  • Atomic stock decrement & reservation       │
-│  • Scoped Server-Sent Events (SSE) dispatch   │
-│  • Carrier & tracking dispatch tracking       │
-└───────────────────────────────────────────────┘
+  User Intent: "Find me an ergonomic oak chair"
+       │
+       ▼
+┌─────────────────────────────────────────────┐
+│         ARIA BUYER AGENT                    │
+│  LangGraph stateful pipeline + Ollama LLM   │
+│  • Parses semantic intent & attributes      │
+│  • Quarantined from settlement APIs         │
+│  • Deterministic fallback when offline      │
+└───────────────────────┬─────────────────────┘
+                        │ ActionProposal
+                        ▼
+┌─────────────────────────────────────────────┐
+│      DETERMINISTIC GOVERNANCE ENGINE        │
+│  • Monthly spending ceiling check (<15ms)   │
+│  • Single-order threshold verification      │
+│  • Anti-arbitrage price-surge (>15%)        │
+│  • 0–100 composite risk scoring             │
+└──────────────┬──────────────────┬───────────┘
+               │                  │
+  [Within rules]           [Rule breach / over threshold]
+               │                  │
+               ▼                  ▼
+┌─────────────────────┐  ┌─────────────────────────┐
+│  ORDER EXECUTION    │  │    SAFE HOLD BUFFER      │
+│  3-Stamp Trust      │  │  "Needs-OK" state        │
+│  Receipt + SHA-256  │  │  Budget alternatives     │
+│  15-min hold timer  │  │  1-click limit adjust    │
+└──────────┬──────────┘  └─────────────────────────┘
+           │
+           ▼
+┌─────────────────────────────────────────────┐
+│   MARKETPLACE ALLOCATION & FULFILLMENT      │
+│  • Haversine distance-ranked vendor match   │
+│  • Atomic stock decrement & reservation     │
+│  • Scoped SSE dispatch to merchant inbox    │
+│  • Carrier & tracking reference linking     │
+└─────────────────────────────────────────────┘
 ```
 
-### Governance Interception Pipeline
-1. **Quarantined Intent Parsing**: The Large Language Model (local Ollama open-weights e.g., `llama3.2:1b` or `qwen2.5`) is strictly utilized for semantic parsing, intent extraction, and recommendation explanation. It has **zero direct access** to payment credentials, banking rails, or database settlement methods.
-2. **Deterministic Safeguard Engine**: Evaluates client-signed budget contracts in pure deterministic code (<15ms evaluation time). Evaluates monthly caps, single-order thresholds, vendor authorization status, and dynamic surge pricing.
-3. **The 3-Stamp Trust Receipt**: Every validated purchase produces a verifiable Trust Receipt featuring:
-   - 🟢 **Budget Stamp**: Verifies transaction conforms to monthly budget allowance.
-   - 🟢 **Approval Stamp**: Verifies order is within pre-authorized single-item limits.
-   - 🟢 **Merchant Stamp**: Verifies vendor is an authenticated OEM or artisan partner.
-   - 🔒 **Tamper-Evident SHA-256 Digest**: Computed across order attributes for delivery escrow.
-4. **15-Minute Tranquility Window**: Eliminates dark patterns and impulse buying. Orders enter a 15-minute grace period with live visual countdowns; 1-click releases funds with zero cancellation penalty.
+### Governance Interception Details
+
+1. **Quarantined LLM**: Ollama (local `llama3.2:1b` / `qwen2.5`) handles *only* semantic parsing and explanation. It has **zero access** to payment credentials, database settlement methods, or financial APIs.
+2. **Deterministic Engine** (`backend/governance/engine.py`): All spending caps, vendor authorization, and surge detection run in pure Python with no probabilistic paths. Evaluation: **<15ms P95**.
+3. **3-Stamp Trust Receipt** (`backend/marketplace/receipts.py`):
+   - 🟢 **Budget Stamp** — monthly allowance verified
+   - 🟢 **Approval Stamp** — single-item threshold verified
+   - 🟢 **Merchant Stamp** — vendor is authenticated OEM/artisan partner
+   - 🔒 **SHA-256 Digest** — tamper-evident hash across order attributes
+4. **15-Minute Tranquility Window**: Eliminates impulse-buying dark patterns. Live visual countdown; 1-click cancels with zero penalty.
 
 ---
 
-## 💻 Tech Stack & System Components
+## 💻 Tech Stack
 
-### Frontend Architecture
-- **Framework**: [React 19.3](https://react.dev/) + [React DOM 19.3](https://react.dev/)
-- **Build & Dev Tooling**: [Vite 8.3](https://vitejs.dev/) with Hot Module Replacement (HMR)
-- **Styling**: Pure CSS custom properties (`--font-serif: 'Fraunces'`, `--forest-green: #1F4D3A`, `--bg-cream: #FBF7F0`) designed around calm computing principles.
-- **Icons**: [Lucide React](https://lucide.dev/)
-- **Real-Time Communication**: Scoped Server-Sent Events (SSE) with 30s polling fallback.
-- **Micro-Interactions**: [canvas-confetti](https://www.npmjs.com/package/canvas-confetti)
-- **Code Quality**: [Oxlint](https://oxc.rs/) (Rust-based high speed linter)
+### Frontend
+| Layer | Technology |
+|---|---|
+| Framework | React 19.3.1 + React DOM |
+| Build / HMR | Vite 8.3.4 |
+| Styling | Pure CSS custom properties — calm computing palette (`#FBF7F0` cream, `#1F4D3A` forest green) |
+| Icons | Lucide React 1.61 |
+| Real-time | Scoped SSE with 30s polling fallback |
+| Animations | canvas-confetti |
+| Lint | Oxlint 1.88 (Rust-based, zero-config) |
 
-### Backend Architecture
-- **API Server**: [FastAPI 0.115+](https://fastapi.tiangolo.com/) running on Uvicorn ASGI.
-- **Multi-Agent Orchestration**: [LangGraph](https://github.com/langchain-ai/langgraph) stateful execution pipeline (Buyer Agent *Aria* + Merchant Agent).
-- **Local LLM Client**: Bounded Ollama client supporting local open-weights (`llama3.2:1b`, `qwen2.5`) with 100% deterministic rule fallbacks when offline.
-- **Catalog Ingestion Engine**: Automated PDF catalog parser (`backend/services/pdf_catalog_parser.py`) converting supplier PDF catalogs into structured, governance-evaluated listings.
-- **Persistence & Cryptographic Ledger**: SQLite with Write-Ahead Logging (WAL) mode (`orders`, `audit_ledger`, `user_policies`, `merchant_listings`, `vendors`, `vendor_products`).
-- **Telemetry Monitor**: High-precision SLA latency monitor tracking Governance P95 (<500ms), LLM response (<5s), and schema validity (≥95%).
+### Backend
+| Layer | Technology |
+|---|---|
+| API Server | FastAPI + Uvicorn ASGI (`SecurityHeadersMiddleware`, `slowapi` rate limiting, structured JSON logging) |
+| Agent Orchestration | LangGraph stateful multi-agent pipeline (`MultiAgentCommerceWorkflow`) |
+| Local LLM | Ollama (`llama3.2:1b`) with 100% deterministic fallback (`cairn-deterministic-fallback`) |
+| Persistence | SQLite + WAL mode (`orders`, `audit_ledger`, `user_policies`, `vendor_products`, `sla_telemetry`) |
+| Catalog Ingestion | PDF & CSV parser → structured merchant listings with governance validation |
+| SLA Telemetry | SQLite-backed P95 latency monitor, persists across restarts |
 
 ---
 
-## 📊 Empirical Results & Telemetry
+## 🗂️ Project Structure
 
-### 1. Automated Test Suite Results
-The project includes a comprehensive automated test suite covering API integration, deterministic governance policy evaluation, LLM client fallbacks, marketplace allocations, and order lifecycles.
+```
+agentic_governance_ecommerce/
+│
+├── backend/                        # FastAPI Governance Backend
+│   ├── agents/                     # LangGraph Multi-Agent Architecture
+│   │   ├── buyer_agent.py          # Aria — intent parsing, catalog search, proposal building
+│   │   ├── merchant_agent.py       # Stock & surge verification agent
+│   │   ├── llm_client.py           # Bounded Ollama client + deterministic fallback
+│   │   └── workflow.py             # LangGraph stateful execution pipeline
+│   │
+│   ├── governance/                 # Deterministic Pre-Execution Engine
+│   │   ├── engine.py               # Master governance evaluator (<15ms)
+│   │   ├── policies.py             # PolicyRule engine — caps & thresholds
+│   │   ├── risk_scorer.py          # 0–100 composite risk calculation
+│   │   ├── conflict_detector.py    # Budget divergence & price-surge detector (>15%)
+│   │   ├── authorization.py        # Least-privilege RBAC matrix
+│   │   └── explainability.py       # Human-readable transparent explanations
+│   │
+│   ├── marketplace/                # Allocation & Fulfillment Engine
+│   │   ├── allocation.py           # Haversine distance-ranked vendor matching
+│   │   ├── service.py              # Order lifecycle — accept, prepare, dispatch
+│   │   ├── store.py                # Vendor & catalog store state
+│   │   ├── receipts.py             # HMAC-SHA256 Trust Receipt signing & verification
+│   │   ├── payments.py             # Deterministic sandbox payment adapter
+│   │   ├── notifications.py        # SSE outbox dispatcher
+│   │   └── geo.py                  # Geolocation & service-radius helpers
+│   │
+│   ├── models/
+│   │   ├── database.py             # SQLite manager + cryptographic audit ledger
+│   │   └── schemas.py              # Pydantic schemas — Proposals, SLA, Receipts
+│   │
+│   ├── services/
+│   │   ├── generate_demo_catalog.py# Demo catalog CSV/PDF generator
+│   │   ├── pdf_catalog_parser.py   # PDF → structured merchant listings
+│   │   └── product_fetcher.py      # Real-time catalog fetcher with merchant priority
+│   │
+│   ├── sla/
+│   │   └── telemetry.py            # SQLite-backed P95 SLA monitor (persists across restarts)
+│   │
+│   ├── tests/                      # 47-test automated suite
+│   │   ├── test_api.py             # FastAPI integration tests + E2E allocation flow
+│   │   ├── test_governance.py      # Deterministic rule & scenario unit tests
+│   │   ├── test_marketplace.py     # Vendor allocation, notifications & lifecycle tests
+│   │   └── test_llm_client.py      # Ollama client & offline fallback tests
+│   │
+│   ├── database/
+│   │   └── cairn.db                # SQLite database (WAL mode)
+│   │
+│   ├── main.py                     # FastAPI entry point + all API routes
+│   ├── config.py                   # Environment configuration & SLA thresholds
+│   └── requirements.txt            # Python dependencies
+│
+├── src/                            # React 19 Frontend
+│   ├── components/                 # Shared UI components
+│   │   ├── merchant/               # Merchant-specific components
+│   │   │   ├── PDFCatalogUploader.jsx   # Vendor-aware PDF catalog upload
+│   │   │   ├── KPICards.jsx             # Dashboard KPI tiles
+│   │   │   ├── SLAOverview.jsx          # Live SLA telemetry display
+│   │   │   ├── VendorOrderInbox.jsx     # Real-time order inbox (SSE)
+│   │   │   ├── SalesAnalytics.jsx       # 30-day order & revenue analytics
+│   │   │   ├── RevenueDashboard.jsx     # Net value, pending & fee breakdown
+│   │   │   ├── MerchantIntelligence.jsx # Listing quality & restock insights
+│   │   │   ├── TransactionsTable.jsx    # Escrow settlement ledger
+│   │   │   ├── InventoryManager.jsx     # Searchable inline stock & price manager
+│   │   │   ├── TopProducts.jsx          # Top-performing catalog listings
+│   │   │   ├── MerchantHeader.jsx       # Merchant studio top navigation
+│   │   │   ├── MerchantSidebar.jsx      # Merchant navigation rail
+│   │   │   └── GovernanceOverview.jsx   # Governance compliance panel
+│   │   ├── ui/                     # Primitive UI components (Button, Card, Badge, ProductCard…)
+│   │   ├── TrustReceipt.jsx        # 3-Stamp tamper-evident receipt
+│   │   ├── NotificationsCentre.jsx # Scoped buyer/merchant notification inbox
+│   │   ├── VendorOffersPanel.jsx   # Multi-seller offer comparisons & rule estimates
+│   │   ├── SellerOrderView.jsx     # Merchant Buyer Orders & Escrow view
+│   │   ├── GoogleAuthModal.jsx     # Google Identity Services modal
+│   │   ├── GoogleSignInButton.jsx  # Google OAuth trigger button
+│   │   ├── FaceAuthModal.jsx       # WebAuthn / passkey modal
+│   │   ├── AddListingModal.jsx     # Artisan listing creation modal
+│   │   ├── ProductDetailModal.jsx  # Product specs & seller offer modal
+│   │   ├── CommandPalette.jsx      # ⌘K quick search & navigation palette
+│   │   ├── CartDrawer.jsx          # Shopping cart side-drawer
+│   │   ├── LocationModal.jsx       # Geolocation service-radius picker
+│   │   ├── VoiceModal.jsx          # Voice query input modal
+│   │   ├── AskAriaFab.jsx          # Floating Aria assistant trigger
+│   │   ├── Header.jsx              # Buyer navigation header
+│   │   ├── Footer.jsx              # Portal footer
+│   │   ├── Toast.jsx               # Notification toast system
+│   │   └── ErrorBoundary.jsx       # React error boundary
+│   │
+│   ├── screens/                    # Application screens
+│   │   ├── Screen1_Home.jsx        # Buyer Explore — catalog + Aria chat
+│   │   ├── Screen2_Chat.jsx        # Dedicated Aria governance chat
+│   │   ├── Screen2_Chat_Copilot.jsx# Aria copilot chat interface
+│   │   ├── Screen3_NeedsOK.jsx     # "Needs-OK" human-approval buffer
+│   │   ├── Screen4_NotPlaced.jsx   # Rule-breach rejection screen
+│   │   ├── Screen5_Orders.jsx      # Order Sanctuary — tracking & trust ledger
+│   │   ├── Screen6_Rules.jsx       # Spending safeguards control center
+│   │   ├── Screen7_SellerHub.jsx   # Merchant Studio (Inventory, Intelligence, Orders, SLA)
+│   │   ├── Screen8_StoreHealth.jsx # Store Health & SHA-256 audit ledger
+│   │   ├── Screen9_HowAriaWorks.jsx# Transparency explainer
+│   │   ├── Screen9_Tutorial.jsx    # Interactive walkthrough
+│   │   ├── Screen10_Settings.jsx   # Buyer preferences & delivery settings
+│   │   └── MerchantPlaceholderScreen.jsx # Merchant checkpoint view
+│   │
+│   ├── pages/                      # Top-level portal pages
+│   │   ├── LandingPage.jsx         # Dual-portal role gateway
+│   │   ├── BuyerLoginPage.jsx      # Buyer auth page
+│   │   └── MerchantLoginPage.jsx   # Merchant auth page
+│   │
+│   ├── portals/
+│   │   └── CustomerPortal.jsx      # Buyer portal screen router
+│   │
+│   ├── services/
+│   │   └── api.js                  # Frontend API client (locality-aware, with offline fallback)
+│   │
+│   ├── data/
+│   │   ├── mockData.js             # Seed catalog data for offline mode
+│   │   └── navigation.js           # Screen navigation config
+│   │
+│   ├── App.jsx                     # Root state manager & screen dispatcher
+│   └── index.css                   # Design tokens & CSS custom properties
+│
+├── docs/                           # Project documentation
+│   ├── Cairn_Present_Project_Documentation.pdf   # 14-page present-style academic report
+│   ├── Cairn_Project_Documentation_and_Jury_Defense.pdf  # Jury defense guide
+│   ├── Cairn_Project_Report.tex    # Full LaTeX academic report source
+│   ├── build_present_report.py     # ReportLab PDF generator script
+│   ├── build_jury_guide.py         # Jury guide PDF generator script
+│   └── PROJECT_PROGRESS.md         # Detailed engineering audit log
+│
+├── screenshot_of_app/              # Live application screenshots (see Visual Tour above)
+│
+├── public/
+│   ├── demo_merchant_catalog.csv   # Demo catalog CSV dataset
+│   ├── demo_merchant_catalog.pdf   # Demo catalog PDF for bulk ingestion
+│   ├── sample_merchant_catalog.csv # Sample CSV catalog
+│   └── sample_merchant_catalog.pdf # Sample PDF catalog for upload testing
+│
+├── index.html                      # Vite HTML entry point
+├── vite.config.js                  # Vite build configuration
+├── package.json                    # NPM scripts & frontend dependencies
+├── .env.example                    # Environment variable template
+├── .gitignore                      # Git ignore rules
+└── LICENSE                         # MIT License
+```
+
+---
+
+## 🚀 Quick Start
+
+### Prerequisites
+- **Node.js** v18+
+- **Python** 3.10+
+- **Ollama** *(optional — app falls back gracefully)*: [ollama.com](https://ollama.com/)
+
+### 1. Clone & Install
+
+```bash
+git clone https://github.com/Mohnish-140605/agentic_governance_ecommerce.git
+cd agentic_governance_ecommerce
+
+# Frontend dependencies
+npm install
+
+# Python virtual environment
+python -m venv .venv
+
+# Activate (Windows PowerShell)
+.\.venv\Scripts\Activate.ps1
+# Activate (Linux / macOS)
+# source .venv/bin/activate
+
+pip install -r backend/requirements.txt
+```
+
+### 2. (Optional) Pull Local LLM
+
+```bash
+ollama pull llama3.2:1b
+ollama serve
+```
+
+> If Ollama is not running, Cairn automatically engages its **deterministic fallback parser** — no crash, no API key needed.
+
+### 3. Run the System
+
+Open **two** terminals side-by-side:
+
+**Terminal 1 — Backend (port 8000)**
+```bash
+npm run backend
+```
+- Health check: `http://127.0.0.1:8000/api/health`
+- Swagger docs: `http://127.0.0.1:8000/docs`
+
+**Terminal 2 — Frontend (port 5173)**
+```bash
+npm run dev
+```
+Open `http://localhost:5173`
+
+### 4. First Run: Seed the Catalog
+
+Products are not pre-seeded. To get the buyer catalog populated:
+
+1. Click **"Merchant Studio"** → log in with the Demo Merchant account
+2. Open the **PDF Catalog Uploader** tab
+3. Click **"Load Sample PDF"** → **"Publish to Marketplace"**
+4. Switch to Buyer → Aria will now find real in-stock products
+
+---
+
+## 🧪 Test Results
 
 ```bash
 python -m pytest backend/tests -q
 ```
 
-```text
-.....................................                                    [100%]
-============================== 37 passed in 27.31s ==============================
+```
+...............................................                          [100%]
+47 passed, 1 warning in 39.24s
 ```
 
-| Test Module | Tests | Status | Focus Area |
-|---|---|---|---|
-| `test_api.py` | 16 | ✅ Passed | API endpoints, catalog discovery, governance approval gates, order persistence safeguards. |
-| `test_governance.py` | 7 | ✅ Passed | Deterministic limit enforcement, policy rules, risk scoring, and audit hashing. |
-| `test_marketplace.py` | 15 | ✅ Passed | Vendor discovery, stock reservation, order lifecycle, and notifications. |
-| `test_llm_client.py` | 3 | ✅ Passed | Ollama response parsing and offline fallback behavior. |
-| **Total Coverage** | **41** | **100% Passed** | **Full End-to-End Governance & Marketplace Pipeline** |
+| Module | Tests | Coverage Focus |
+|---|---|---|
+| `test_api.py` | 20 | API endpoints, catalog upload, governed order allocation, E2E PDF→VEN→buyer flow |
+| `test_governance.py` | 7 | Spending caps, risk scoring, anti-surge, audit hashing |
+| `test_marketplace.py` | 15 | Vendor discovery, stock reservation, order lifecycle, notifications |
+| `test_llm_client.py` | 5 | Ollama parsing, offline fallback determinism |
+| **Total** | **47** | **100% passed** |
 
-### 2. SLA Benchmark Verification
-Measurements taken from the live store health telemetry monitor (`/api/sla/metrics` and `StoreHealth.jsx`):
+### Production Build
 
-| Metric | Target SLA | Measured Prototype Result | Compliance Status |
-|---|---|---|---|
-| **Governance Pre-Execution Latency** | $\le 500\text{ ms}$ | **$< 15\text{ ms}$ (P95)** | 🟢 **Passed** (33x faster than SLA) |
-| **Local LLM Intent Response** | $\le 5.0\text{ s}$ | **$2.4\text{ s}$ (P95)** | 🟢 **Passed** (Zero timeout) |
-| **Deterministic Offline Fallback** | $100\%$ availability | **$100\%$** | 🟢 **Passed** (Instant fallback) |
-| **Policy Schema & State Validity** | $\ge 95\%$ | **$100\%$** | 🟢 **Passed** (Zero corrupted states) |
-| **Cryptographic Audit Completeness** | $100\%$ | **$100\%$** | 🟢 **Passed** (Every order has SHA-256) |
-| **Anti-Arbitrage Price Surge Catch** | Flag $> 15\%$ | **$100\%$** | 🟢 **Passed** (Deterministic catch) |
-
-### 3. Production Frontend Build
 ```bash
 npm run build
 ```
-```text
-✓ 1984 modules transformed.
+
+```
+✓ 1,986 modules transformed.
 dist/index.html                   1.18 kB │ gzip:   0.62 kB
-dist/assets/index-BKA2cgfK.css   27.86 kB │ gzip:   6.52 kB
-dist/assets/index-Bn-Q5mJ8.js   623.83 kB │ gzip: 161.41 kB
-✓ built in 18.22s
+dist/assets/index-usqXle9u.css   33.96 kB │ gzip:   7.76 kB
+dist/assets/index-D2I0PDr9.js   652.46 kB │ gzip: 167.76 kB
+✓ built in 784ms
 ```
 
 ---
 
-## 📁 Project Structure
+## 📊 SLA Benchmarks
 
-```
-agentic_governance_ecommerce/
-├── backend/                        # Production FastAPI Governance Backend
-│   ├── agents/                     # LangGraph Multi-Agent Architecture
-│   │   ├── buyer_agent.py          # Aria Buyer Agent with intent parsing & catalog search
-│   │   ├── merchant_agent.py       # Merchant Agent with stock & surge checks
-│   │   ├── llm_client.py           # Bounded Ollama client with deterministic fallback
-│   │   └── workflow.py             # LangGraph stateful multi-agent execution pipeline
-│   ├── database/                   # SQLite database files with WAL mode
-│   ├── governance/                 # Deterministic Pre-Execution Engine
-│   │   ├── authorization.py        # Least-privilege role-based access matrix
-│   │   ├── conflict_detector.py    # Budget divergence & price surge detector (>15%)
-│   │   ├── engine.py               # Master Governance Engine (<15ms evaluation)
-│   │   ├── explainability.py       # Human-readable transparent explanations
-│   │   ├── policies.py             # PolicyRule engine (caps & thresholds)
-│   │   └── risk_scorer.py          # 0-100 composite risk calculation
-│   ├── marketplace/                # Marketplace & Allocation Engine
-│   │   ├── allocation.py           # Haversine distance-ranked vendor allocation
-│   │   ├── geo.py                  # Geolocation & service radius helpers
-│   │   ├── payments.py             # Deterministic sandbox payment adapter
-│   │   ├── receipts.py             # Canonical HMAC-SHA256 receipt signing & verification
-│   │   ├── service.py              # Vendor order lifecycle (accept, prepare, dispatch)
-│   │   └── store.py                # Vendor/product schemas & synthetic Bengaluru seed data
-│   ├── models/
-│   │   ├── database.py             # SQLAlchemy SQLite manager & cryptographic ledger
-│   │   └── schemas.py              # Pydantic validation schemas (Proposals, SLA, Receipts)
-│   ├── services/
-│   │   ├── pdf_catalog_parser.py   # PDF catalog extractor for merchant catalog uploads
-│   │   └── product_fetcher.py      # Real-time open catalog fetcher & merchant catalog prioritize
-│   ├── sla/
-│   │   └── telemetry.py            # High-precision SLA monitor with P95 latency timers
-│   ├── tests/                      # Automated Test Suite (41 tests passing)
-│   │   ├── test_api.py             # FastAPI endpoint integration tests
-│   │   ├── test_governance.py      # Deterministic rule & scenario unit tests
-│   │   ├── test_llm_client.py      # Ollama client & offline fallback tests
-│   │   └── test_marketplace.py    # Allocation, notification & lifecycle tests
-│   ├── main.py                     # FastAPI server entry point
-│   └── requirements.txt            # Python dependencies
-├── public/                         # Static assets, favicons, & sample PDF catalogs
-│   └── sample_merchant_catalog.pdf # Sample merchant catalog for upload testing
-├── screenshot_of_app/              # 18 High-resolution screenshots of the live system
-│   ├── cairn_homepage_merchant_buyer.png
-│   ├── cairn_buyer_login.png
-│   ├── cairn_google_auth_buyer.png
-│   ├── cairn_buyer_homepage_chat.png
-│   ├── cairn_chat_governance.png
-│   ├── cairn_dashboard_proposal.png
-│   ├── cairn_buying_pre_approval.png
-│   ├── cairn_no_approval_screen.png
-│   ├── cairn_execution.png
-│   ├── cairn_buyer_my_order.png
-│   ├── cairn_buyer_setting.png
-│   ├── cairn_buyer_limit_setting.png
-│   ├── cairn_merchant_login.png
-│   ├── cairn_merchant_dashboard.png
-│   ├── cairn_all_orders_buyer_order.png
-│   ├── cairn_merchant_recent_transaction.png
-│   ├── cairn_merchant_dispatched.png
-│   └── cairn_merchant_store_aduit_with_execution.png
-├── src/                            # React 19 Client Application
-│   ├── components/                 # Modals, receipts, cards, and UI drawers
-│   │   ├── merchant/               # Merchant components (PDFCatalogUploader, etc.)
-│   │   ├── GoogleAuthModal.jsx     # Google Identity Services modal
-│   │   ├── FaceAuthModal.jsx       # Biometric passkey modal
-│   │   ├── NotificationsCentre.jsx # Scoped buyer/merchant notification inbox
-│   │   ├── TrustReceipt.jsx        # 3-Stamp tangible verification receipt
-│   │   └── VendorOffersPanel.jsx   # Live vendor offer comparisons
-│   ├── pages/                      # Top-level portal pages (BuyerLogin, MerchantLogin, Landing)
-│   ├── portals/                    # CustomerPortal router
-│   ├── screens/                    # Application screens (Explore, Chat, Orders, Hub, Health)
-│   ├── services/                   # Frontend API client with offline fallback
-│   ├── App.jsx                     # Application root state & screen dispatcher
-│   └── index.css                   # Calm computing design tokens & CSS variables
-├── Cairn_Project_Report.tex        # Complete LaTeX academic project report
-├── PROJECT_PROGRESS.md             # Detailed engineering audit log & milestone tracking
-└── package.json                    # NPM package configuration & unified run scripts
-```
+Measured from live store-health telemetry (`/api/sla/metrics`), persisted across restarts via SQLite:
+
+| Metric | Target | Observed | Status |
+|---|---|---|---|
+| Governance Pre-Execution Latency | ≤ 500 ms | **0.43 ms P95** | ✅ Well within SLA |
+| Local LLM Intent Response | ≤ 5.0 s | **6.21 s P95** *(fallback: instant)* | ⚠️ Hardware-dependent |
+| Structured Validity | ≥ 95% | **100%** | ✅ Zero corruption |
+| Governance Enforced | 100% | **100%** | ✅ Every order checked |
+| Cryptographic Audit Completeness | 100% | **100%** | ✅ Every order hashed |
+| Anti-Surge Catch Rate (>15%) | 100% | **100%** | ✅ Deterministic |
+
+> **Note:** SLA metrics populate when the governance engine, LLM, or catalog upload endpoints are actively called. The dashboard shows `--` on first start until real transactions occur — this is by design. Metrics persist to SQLite and reload on restart.
 
 ---
 
-## 🚀 Quick Start Guide
+## 🔍 Engineering Honesty Declaration
 
-### Prerequisites
-- **Node.js**: `v18.0.0` or higher
-- **Python**: `v3.10` or higher
-- **Ollama** *(Optional for local AI inference)*: [ollama.com](https://ollama.com/)
+For academic transparency:
 
-### 1. Clone & Install
+### Fully Implemented & Verified ✅
+- Deterministic rule interception before every AI-proposed purchase
+- Dual-persona UI with strict session isolation (buyer / merchant)
+- 47 automated tests across all layers
+- LangGraph multi-agent pipeline with Ollama + deterministic fallback
+- PDF catalog ingestion with vendor-aware routing (explicit `vendor_id` overrides embedded `merchant_id`)
+- Governed buyer orders connected to `allocate_order` → reserved stock → vendor inbox
+- Cryptographic SHA-256 Trust Receipts + HMAC signing
+- 15-minute tranquility window with live countdown
+- SSE real-time dispatch notifications
+- Persistent SLA telemetry (SQLite-backed, survives restarts)
 
-```bash
-# Clone the repository
-git clone https://github.com/Mohnish-140605/agentic_governance_ecommerce.git
-cd agentic_governance_ecommerce
-
-# Install frontend dependencies
-npm install
-
-# Setup Python virtual environment & backend dependencies
-python -m venv .venv
-# On Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
-# On Linux/macOS:
-# source .venv/bin/activate
-pip install -r backend/requirements.txt
-```
-
-### 2. Optional: Setup Local Ollama LLM
-The backend utilizes local open-weights for natural language understanding. No third-party API keys are required:
-
-```powershell
-ollama pull llama3.2:1b
-ollama serve
-```
-*Note: If Ollama is not installed or running, Cairn automatically engages its deterministic algorithmic fallback parser without crashing.*
-
-### 3. Run the Full System
-
-Open two terminals:
-
-**Terminal 1 — FastAPI Backend (Port 8000)**:
-```bash
-npm run backend
-```
-- API Health Check: `http://127.0.0.1:8000/api/health`
-- Interactive Swagger Docs: `http://127.0.0.1:8000/docs`
-
-**Terminal 2 — React Frontend (Port 5173)**:
-```bash
-npm run dev
-```
-Open `http://localhost:5173` in your browser.
-
-### Merchant catalog and buyer recommendations
-
-Catalog products are not seeded as fake buyer inventory. Sign in to Seller Studio, open the PDF catalog uploader, choose **Load Sample PDF** (or select your own PDF catalog), then choose **Publish to Marketplace**. The sample catalog contains six products with SKUs, descriptions, categories, INR prices, and stock counts.
-
-Products that pass governance are saved to the shared catalog and vendor inventory. In-stock listings then appear in buyer-side recommendations and Aria's product search; repeat uploads update the same SKU instead of creating duplicates. The merchant dashboard's sales chart and selling suggestions are calculated from recorded listings and orders, so historical sales insights remain empty until orders exist.
-
-Aria uses one buyer chat flow from search through purchase review. Search shows actual catalog matches and never substitutes invented products; an order request must match an in-stock merchant listing. The Buyer Agent finds the item, the Merchant Agent checks its listing, and the shared Governance Engine applies policy and records an authorization, approval hold, or block. Search itself does not place an order. Payment and fulfillment are not connected in this demo.
-
-### 4. Running the Verification Suites
-```bash
-# Run backend, governance, and marketplace tests
-npm run test:backend
-
-# Build frontend production assets
-npm run build
-```
-
----
-
-## 🔍 Engineering Audit & Honesty Declaration
-
-For the purposes of academic grading, peer review, and project reporting, the current prototype's operational boundaries are stated transparently:
-
-### What Is Fully Implemented & Verified
-- ✅ **Deterministic Rule Interception**: Complete pre-execution interception of all AI intent proposals before financial settlement.
-- ✅ **Dual-Persona Interface**: Complete buyer shopping workflow and merchant operational hub with strict UI role isolation.
-- ✅ **Automated Test Coverage**: 41 passing automated tests verifying rules, APIs, catalog uploads, allocations, and lifecycle mutations.
-- ✅ **Multi-Agent Negotiation**: LangGraph stateful multi-agent execution pipeline with local Ollama LLM intent parsing and graceful deterministic fallback.
-- ✅ **Merchant PDF Catalog Upload**: Ingestion of PDF catalog files, automatic extraction of product names, specs, and prices, governance validation, and inventory publishing.
-- ✅ **Cryptographic Trust Receipts**: Deterministic SHA-256 state hashing and HMAC receipt verification.
-- ✅ **15-Minute Tranquility Window**: Operational countdown timer enabling 1-click zero-fee cancellation.
-- ✅ **Real-Time Notification & SSE Feed**: Event stream updating buyer and merchant views on allocation, acceptance, and dispatch.
-
-### Prototype Scope & Production Roadmap
-- ⚠️ **Identity Authorization**: The current prototype demonstrates Google GIS and passkey authentication on the client with sandbox demo profiles. Production rollout requires server-side JWT verification and cryptographic principal validation on all backend mutations.
-- ⚠️ **Marketplace Allocation Governance**: In the current build, direct marketplace allocation routes reserve stock directly; a production hardening step involves passing all allocation queries through the unified governance pipeline.
-- ⚠️ **Database Portability**: The database engine is configured for SQLite with WAL mode. Enterprise production requires database migration scripts for PostgreSQL.
-- ⚠️ **Payment Gateway Sandbox**: Payment operations are executed through an internal deterministic sandbox adapter (`backend/marketplace/payments.py`); real credit card and UPI webhooks are not connected.
+### Prototype Scope ⚠️
+- **Auth**: Google GIS + passkeys on client. Production requires server-side JWT verification on all mutations.
+- **Payment**: Sandbox adapter only (`backend/marketplace/payments.py`). Real UPI/card webhooks not wired.
+- **Database**: SQLite + WAL. Production migration to PostgreSQL required.
+- **Governance coverage**: Direct allocation routes reserve stock directly; full production would route all mutations through the unified governance pipeline.
 
 ---
 
 ## 🛡️ Design Principles
 
-1. **Human Agency Above All**: AI proposes; deterministic code enforces; humans retain final decision rights.
-2. **Deterministic Over Probabilistic**: Financial settlements and limit enforcements are governed by deterministic logic—never left to probabilistic LLM inference.
-3. **Calm Computing**: Soft parchment backgrounds (`#FBF7F0`), deep forest greens (`#1F4D3A`), subtle terracotta accents, and zero high-stress popups or deceptive countdowns.
-4. **Transparent Provenance**: Direct OEM verification and verifiable SHA-256 receipts ensure full auditability of where an item originated and why it was cleared.
+| Principle | Implementation |
+|---|---|
+| **Human Agency Above AI** | AI proposes; deterministic code enforces; humans approve |
+| **Deterministic Over Probabilistic** | Zero LLM paths in financial settlement |
+| **Calm Computing** | Parchment `#FBF7F0`, forest green `#1F4D3A`, zero dark patterns |
+| **Transparent Provenance** | Direct OEM verification + SHA-256 receipts |
+| **Graceful Degradation** | Full deterministic fallback when Ollama is offline |
 
 ---
 
-## 👥 Authors & Academic Affiliation
+## 👥 Authors & Affiliation
 
-Developed as part of the **Major Project (CS4951)** for the **Bachelor of Science (Honours)** at the **School of Computer Science and Engineering, RV University, Bengaluru**:
+Developed as **Major Project (CS4951)** — Bachelor of Science (Honours), School of Computer Science and Engineering, **RV University, Bengaluru**:
 
-- **Mohnish G Naidu** (1RVU23BSC084)
-- **Hampana SS** (1RVU23BSC050)
-- **Shamitha Reddy N** (1RVU23BSC131)
-- **Kotta Sivaganesh** (1RVU23BSC069)
+| Name | Roll Number |
+|---|---|
+| Mohnish G Naidu | 1RVU23BSC084 |
+| Hampana SS | 1RVU23BSC050 |
+| Shamitha Reddy N | 1RVU23BSC131 |
+| Kotta Sivaganesh | 1RVU23BSC069 |
 
-*Under the guidance of:*  
-**Prof. Anoop A**, Assistant Professor, School of Computer Science and Engineering, RV University.
+*Guide:* **Prof. Anoop A**, Assistant Professor, School of Computer Science and Engineering, RV University.
 
 ---
 
 ## 📄 License
 
-This project is open-source and licensed under the [MIT License](LICENSE).
+This project is open-source under the [MIT License](LICENSE).
