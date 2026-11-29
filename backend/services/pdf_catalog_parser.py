@@ -6,8 +6,8 @@ Supports both structured PDF tables and semi-structured text blocks.
 """
 
 import io
+import hashlib
 import re
-import uuid
 from typing import List, Dict, Any, Optional
 
 try:
@@ -30,7 +30,10 @@ def _clean_price(val: Any) -> Optional[float]:
     
     text = str(val).strip()
     # Remove currency symbols and comma separators
-    cleaned = re.sub(r'[₹$€£,]|(?:rs\.?|inr)\s*', '', text, flags=re.IGNORECASE).strip()
+    cleaned = re.sub(r'[₹$€£,]|(?:rs\.?|inr|inr\.)\s*', '', text, flags=re.IGNORECASE).strip()
+    # In case font encoding converted Rupee to 'n'
+    if cleaned.startswith('n') and len(cleaned) > 1 and cleaned[1].isdigit():
+        cleaned = cleaned[1:].strip()
     # Find decimal or integer pattern
     match = re.search(r'\b\d+(?:\.\d+)?\b', cleaned)
     if match:
@@ -58,6 +61,20 @@ def _clean_stock(val: Any, default: int = 10) -> int:
         except ValueError:
             pass
     return default
+
+
+def _product_id(name: str, sku: Any = None) -> str:
+    """Keep merchant SKUs intact and give unsupplied SKUs a repeatable ID."""
+    normalized_sku = re.sub(r"\s+", "", str(sku or "")).strip()
+    if normalized_sku.lower() not in {"sku", "item", "itemid", "productid", "code", "barcode"}:
+        safe_sku = re.sub(r"[^A-Za-z0-9._-]+", "-", normalized_sku).strip("-")
+        if len(safe_sku) >= 3:
+            return safe_sku
+
+    normalized_name = re.sub(r"\s+", " ", name.strip().lower())
+    slug = re.sub(r"[^a-z0-9]+", "-", normalized_name).strip("-")[:20]
+    digest = hashlib.sha256(normalized_name.encode("utf-8")).hexdigest()[:8]
+    return f"prod-pdf-{slug}-{digest}"
 
 
 def _infer_category(title: str, existing_cat: Optional[str] = None) -> str:
@@ -105,6 +122,7 @@ def _extract_from_tables(pdf_bytes: bytes) -> List[Dict[str, Any]]:
                     headers = [str(c or "").strip().lower() for c in table[0]]
                     
                     # Identify column indices
+                    sku_idx = None
                     name_idx = None
                     price_idx = None
                     cat_idx = None
@@ -112,13 +130,17 @@ def _extract_from_tables(pdf_bytes: bytes) -> List[Dict[str, Any]]:
                     specs_idx = None
 
                     for i, h in enumerate(headers):
-                        if any(k in h for k in ["product", "name", "title", "item", "description"]) and name_idx is None:
+                        if any(k in h for k in ["sku", "item id", "product id", "code", "barcode"]):
+                            sku_idx = i
+                        elif any(k in h for k in ["product name", "item name", "product", "title", "description"]) and name_idx is None:
+                            name_idx = i
+                        elif "name" in h and name_idx is None:
                             name_idx = i
                         elif any(k in h for k in ["price", "mrp", "cost", "rate", "inr", "₹", "amount"]) and price_idx is None:
                             price_idx = i
                         elif any(k in h for k in ["category", "type", "dept", "department"]) and cat_idx is None:
                             cat_idx = i
-                        elif any(k in h for k in ["stock", "qty", "quantity", "inventory", "available"]) and stock_idx is None:
+                        elif any(k in h for k in ["stock", "qty", "quantity", "inventory", "available", "unit"]) and stock_idx is None:
                             stock_idx = i
                         elif any(k in h for k in ["spec", "details", "features", "configuration", "notes"]) and specs_idx is None:
                             specs_idx = i
@@ -149,8 +171,8 @@ def _extract_from_tables(pdf_bytes: bytes) -> List[Dict[str, Any]]:
                             if not raw_specs:
                                 raw_specs = f"{category} · Verified Merchant Specification"
                             
-                            slug = re.sub(r'[^a-z0-9]+', '-', raw_name.lower()).strip('-')[:20]
-                            sku_id = f"prod-pdf-{slug}-{uuid.uuid4().hex[:6]}"
+                            custom_sku = row[sku_idx] if sku_idx is not None and len(row) > sku_idx else None
+                            sku_id = _product_id(raw_name, custom_sku)
                             
                             products.append({
                                 "id": sku_id,
@@ -215,8 +237,7 @@ def _extract_from_text(pdf_bytes: bytes) -> List[Dict[str, Any]]:
             if current_product.get("name") and current_product.get("price"):
                 current_product["category"] = _infer_category(current_product["name"], current_product.get("category"))
                 current_product["stock"] = _clean_stock(current_product.get("stock"), 10)
-                slug = re.sub(r'[^a-z0-9]+', '-', current_product["name"].lower()).strip('-')[:20]
-                current_product["id"] = f"prod-pdf-{slug}-{uuid.uuid4().hex[:6]}"
+                current_product["id"] = _product_id(current_product["name"])
                 current_product["badge"] = "PDF Catalog Verified"
                 current_product["status"] = "Verified & Active"
                 products.append(current_product)
@@ -241,8 +262,7 @@ def _extract_from_text(pdf_bytes: bytes) -> List[Dict[str, Any]]:
     if current_product.get("name") and current_product.get("price"):
         current_product["category"] = _infer_category(current_product["name"], current_product.get("category"))
         current_product["stock"] = _clean_stock(current_product.get("stock"), 10)
-        slug = re.sub(r'[^a-z0-9]+', '-', current_product["name"].lower()).strip('-')[:20]
-        current_product["id"] = f"prod-pdf-{slug}-{uuid.uuid4().hex[:6]}"
+        current_product["id"] = _product_id(current_product["name"])
         current_product["badge"] = "PDF Catalog Verified"
         current_product["status"] = "Verified & Active"
         products.append(current_product)
@@ -267,9 +287,8 @@ def _extract_from_text(pdf_bytes: bytes) -> List[Dict[str, Any]]:
                 
                 if name and price and len(name) > 3:
                     cat = _infer_category(name)
-                    slug = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')[:20]
                     products.append({
-                        "id": f"prod-pdf-{slug}-{uuid.uuid4().hex[:6]}",
+                        "id": _product_id(name),
                         "name": name,
                         "price": round(price, 2),
                         "category": cat,
@@ -296,9 +315,8 @@ def _extract_from_text(pdf_bytes: bytes) -> List[Dict[str, Any]]:
                     if i + 1 < len(lines) and not re.search(r'[₹$]|rs\.?|inr|\b\d{4,}\b', lines[i + 1]):
                         specs = lines[i + 1].strip()
                         i += 1
-                    slug = re.sub(r'[^a-z0-9]+', '-', candidate_name.lower()).strip('-')[:20]
                     products.append({
-                        "id": f"prod-pdf-{slug}-{uuid.uuid4().hex[:6]}",
+                        "id": _product_id(candidate_name),
                         "name": candidate_name,
                         "price": round(p, 2),
                         "category": cat,

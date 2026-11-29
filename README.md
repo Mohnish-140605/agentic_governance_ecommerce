@@ -185,11 +185,11 @@ python -m pytest backend/tests -q
 
 | Test Module | Tests | Status | Focus Area |
 |---|---|---|---|
-| `test_api.py` | 13 | ✅ Passed | API endpoints, governance approval gates, proposal generation, order placement, persistence failure safeguards. |
-| `test_governance.py` | 9 | ✅ Passed | Deterministic limit enforcement, policy rules, price surge detection, risk scoring (0-100), audit hashing. |
-| `test_marketplace.py` | 13 | ✅ Passed | Distance ranking, stock reservation, vendor acceptance/preparation/dispatch, buyer-vendor notifications. |
-| `test_llm_client.py` | 2 | ✅ Passed | Ollama response parsing, prompt formatting, offline deterministic fallback resilience. |
-| **Total Coverage** | **37** | **100% Passed** | **Full End-to-End Governance & Marketplace Pipeline** |
+| `test_api.py` | 16 | ✅ Passed | API endpoints, catalog discovery, governance approval gates, order persistence safeguards. |
+| `test_governance.py` | 7 | ✅ Passed | Deterministic limit enforcement, policy rules, risk scoring, and audit hashing. |
+| `test_marketplace.py` | 15 | ✅ Passed | Vendor discovery, stock reservation, order lifecycle, and notifications. |
+| `test_llm_client.py` | 3 | ✅ Passed | Ollama response parsing and offline fallback behavior. |
+| **Total Coverage** | **41** | **100% Passed** | **Full End-to-End Governance & Marketplace Pipeline** |
 
 ### 2. SLA Benchmark Verification
 Measurements taken from the live store health telemetry monitor (`/api/sla/metrics` and `StoreHealth.jsx`):
@@ -250,7 +250,7 @@ agentic_governance_ecommerce/
 │   │   └── product_fetcher.py      # Real-time open catalog fetcher & merchant catalog prioritize
 │   ├── sla/
 │   │   └── telemetry.py            # High-precision SLA monitor with P95 latency timers
-│   ├── tests/                      # Automated Test Suite (37 tests passing)
+│   ├── tests/                      # Automated Test Suite (41 tests passing)
 │   │   ├── test_api.py             # FastAPI endpoint integration tests
 │   │   ├── test_governance.py      # Deterministic rule & scenario unit tests
 │   │   ├── test_llm_client.py      # Ollama client & offline fallback tests
@@ -351,9 +351,17 @@ npm run dev
 ```
 Open `http://localhost:5173` in your browser.
 
+### Merchant catalog and buyer recommendations
+
+Catalog products are not seeded as fake buyer inventory. Sign in to Seller Studio, open the PDF catalog uploader, choose **Load Sample PDF** (or select your own PDF catalog), then choose **Publish to Marketplace**. The sample catalog contains six products with SKUs, descriptions, categories, INR prices, and stock counts.
+
+Products that pass governance are saved to the shared catalog and vendor inventory. In-stock listings then appear in buyer-side recommendations and Aria's product search; repeat uploads update the same SKU instead of creating duplicates. The merchant dashboard's sales chart and selling suggestions are calculated from recorded listings and orders, so historical sales insights remain empty until orders exist.
+
+Aria uses one buyer chat flow from search through purchase review. Search shows actual catalog matches and never substitutes invented products; an order request must match an in-stock merchant listing. The Buyer Agent finds the item, the Merchant Agent checks its listing, and the shared Governance Engine applies policy and records an authorization, approval hold, or block. Search itself does not place an order. Payment and fulfillment are not connected in this demo.
+
 ### 4. Running the Verification Suites
 ```bash
-# Run all 37 backend & governance tests
+# Run backend, governance, and marketplace tests
 npm run test:backend
 
 # Build frontend production assets
@@ -369,7 +377,7 @@ For the purposes of academic grading, peer review, and project reporting, the cu
 ### What Is Fully Implemented & Verified
 - ✅ **Deterministic Rule Interception**: Complete pre-execution interception of all AI intent proposals before financial settlement.
 - ✅ **Dual-Persona Interface**: Complete buyer shopping workflow and merchant operational hub with strict UI role isolation.
-- ✅ **Automated Test Coverage**: 37 passing automated tests verifying rules, APIs, allocations, and lifecycle mutations.
+- ✅ **Automated Test Coverage**: 41 passing automated tests verifying rules, APIs, catalog uploads, allocations, and lifecycle mutations.
 - ✅ **Multi-Agent Negotiation**: LangGraph stateful multi-agent execution pipeline with local Ollama LLM intent parsing and graceful deterministic fallback.
 - ✅ **Merchant PDF Catalog Upload**: Ingestion of PDF catalog files, automatic extraction of product names, specs, and prices, governance validation, and inventory publishing.
 - ✅ **Cryptographic Trust Receipts**: Deterministic SHA-256 state hashing and HMAC receipt verification.

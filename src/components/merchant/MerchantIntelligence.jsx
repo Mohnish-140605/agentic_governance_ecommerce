@@ -3,73 +3,101 @@ import {
   Package,
   TrendingUp,
   Users,
-  AlertCircle,
   ArrowRight,
   Bot
 } from 'lucide-react';
 
-const INSIGHT_CATEGORIES = [
-  {
-    id: 'listing_quality',
-    title: 'Listing Quality',
-    icon: Package,
-    iconBg: 'var(--forest-green-light)',
-    iconColor: 'var(--forest-green)',
-    insights: [
-      {
-        title: '3 products need better descriptions',
-        description: 'Improve product details to increase conversion by ~15%',
-        action: 'View insights'
-      },
-      {
-        title: '2 listings missing images',
-        description: 'Add high-quality images for better visibility',
-        action: 'Review recommendations'
-      }
-    ]
-  },
-  {
-    id: 'sales_inventory',
-    title: 'Sales & Inventory',
-    icon: TrendingUp,
-    iconBg: 'var(--butter-yellow-light)',
-    iconColor: 'var(--butter-yellow-dark)',
-    insights: [
-      {
-        title: 'Kinto Coffee Brewer trending up',
-        description: 'Sales increased 23% this week. Consider restocking.',
-        action: 'View insights'
-      },
-      {
-        title: 'Low stock alert: Walnut Shelf',
-        description: 'Only 8 units remaining. Restock recommended.',
-        action: 'Review recommendations'
-      }
-    ]
-  },
-  {
-    id: 'customer_ops',
-    title: 'Customer & Operations',
-    icon: Users,
-    iconBg: 'var(--coral-light)',
-    iconColor: 'var(--coral)',
-    insights: [
-      {
-        title: '2 orders pending acknowledgement',
-        description: 'Respond within 2 hours to maintain SLA compliance',
-        action: 'View insights'
-      },
-      {
-        title: 'Return rate below average',
-        description: 'Your return rate is 2.1% vs industry 4.5%',
-        action: 'Review recommendations'
-      }
-    ]
-  }
-];
+const buildInsightCategories = (listings, orders, isAvailable) => {
+  const products = Array.isArray(listings) ? listings : [];
+  const recordedOrders = Array.isArray(orders) ? orders : [];
+  const incompleteListings = products.filter((product) => String(product.specs || '').trim().length < 24);
+  const lowStockProducts = products.filter((product) => {
+    const stock = Number(product.stock);
+    return stock > 0 && stock <= 5;
+  });
+  const completedOrders = recordedOrders.filter((order) => ['placed', 'dispatched'].includes(order.status));
+  const salesByProduct = completedOrders.reduce((totals, order) => {
+    const name = order.product_name || order.item;
+    if (name) totals[name] = (totals[name] || 0) + 1;
+    return totals;
+  }, {});
+  const bestSeller = Object.entries(salesByProduct).sort((a, b) => b[1] - a[1])[0];
+  const openOrders = recordedOrders.filter((order) => ['allocated', 'acknowledged', 'accepted', 'preparing'].includes(order.status));
 
-export default function MerchantIntelligence({ insights = null, onViewInsights }) {
-  const categories = insights || INSIGHT_CATEGORIES;
+  const insight = (title, description, action) => ({ title, description, action });
+  return [
+    {
+      id: 'listing_quality',
+      title: 'Listing Quality',
+      icon: Package,
+      iconBg: 'var(--forest-green-light)',
+      iconColor: 'var(--forest-green)',
+      insights: !isAvailable
+        ? [insight('Catalog data unavailable', 'Reconnect to the backend to review listing quality.', 'Refresh data')]
+        : incompleteListings.length
+          ? [insight(
+            `${incompleteListings.length} product${incompleteListings.length === 1 ? '' : 's'} need more details`,
+            `Add clear specifications for ${incompleteListings.slice(0, 3).map((product) => product.name).join(', ')} so buyers can compare products confidently.`,
+            'Improve listings'
+          )]
+          : products.length
+            ? [insight('Product details are complete', 'Keep specifications and stock accurate so buyer recommendations stay relevant.', 'Review catalog')]
+            : [insight('Upload your product catalog', 'Publish products to make them discoverable to buyers and enable catalog-based recommendations.', 'Upload catalog')]
+    },
+    {
+      id: 'sales_inventory',
+      title: 'Sales & Inventory',
+      icon: TrendingUp,
+      iconBg: 'var(--butter-yellow-light)',
+      iconColor: 'var(--butter-yellow-dark)',
+      insights: !isAvailable
+        ? [insight('Sales data unavailable', 'Reconnect to the backend to review sales and inventory.', 'Refresh data')]
+        : [
+          ...(lowStockProducts.length
+            ? [insight(
+              `Restock ${lowStockProducts.slice(0, 2).map((product) => product.name).join(', ')}`,
+              `Only ${lowStockProducts.slice(0, 2).map((product) => `${product.stock} left for ${product.name}`).join('; ')}. Restocking can prevent missed orders.`,
+              'Review inventory'
+            )]
+            : []),
+          ...(bestSeller
+            ? [insight(
+              `Top seller: ${bestSeller[0]}`,
+              `${bestSeller[1]} completed order${bestSeller[1] === 1 ? '' : 's'} recorded. Keep stock available and use its details to inform similar listings.`,
+              'View sales'
+            )]
+            : [insight(
+              'No completed sales recorded yet',
+              'Use specific product names, complete specifications, and accurate inventory to help buyers find the right products.',
+              'Improve product discovery'
+            )])
+        ]
+    },
+    {
+      id: 'customer_ops',
+      title: 'Customer & Operations',
+      icon: Users,
+      iconBg: 'var(--coral-light)',
+      iconColor: 'var(--coral)',
+      insights: !isAvailable
+        ? [insight('Order data unavailable', 'Reconnect to the backend to review order activity.', 'Refresh data')]
+        : openOrders.length
+          ? [insight(
+            `${openOrders.length} order${openOrders.length === 1 ? '' : 's'} need fulfilment`,
+            'Acknowledge and process open orders promptly to meet delivery commitments.',
+            'Review orders'
+          )]
+          : [insight(
+            'No open fulfilment requests',
+            `${completedOrders.length} completed order${completedOrders.length === 1 ? '' : 's'} recorded. Keep dispatch and stock information up to date.`,
+            'View orders'
+          )]
+    }
+  ];
+};
+
+export default function MerchantIntelligence({ listings = [], orders = [], isAvailable = true, onViewInsights }) {
+  const categories = buildInsightCategories(listings, orders, isAvailable);
 
   return (
     <div style={{ marginTop: '32px' }}>
@@ -97,7 +125,7 @@ export default function MerchantIntelligence({ insights = null, onViewInsights }
               textTransform: 'uppercase',
               letterSpacing: '0.05em'
             }}>
-              AI-Powered
+              Catalog & sales data
             </span>
           </div>
           <h2 style={{
@@ -110,7 +138,7 @@ export default function MerchantIntelligence({ insights = null, onViewInsights }
             Merchant Intelligence
           </h2>
           <p style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
-            Insights and recommendations from your Merchant Agent
+            Practical suggestions based on your listings, stock, and recorded orders
           </p>
         </div>
       </div>

@@ -4,7 +4,6 @@ import Footer from '../components/Footer';
 import AskAriaFab from '../components/AskAriaFab';
 
 import Screen1_Home from '../screens/Screen1_Home';
-import Screen2_Chat from '../screens/Screen2_Chat';
 import Screen3_NeedsOK from '../screens/Screen3_NeedsOK';
 import Screen4_NotPlaced from '../screens/Screen4_NotPlaced';
 import Screen5_Orders from '../screens/Screen5_Orders';
@@ -97,8 +96,9 @@ export default function CustomerPortal({
 
       {/* Main Content Area: Customer Screens */}
       <main style={{ flex: 1 }}>
-        {activeScreen === 'explore' && (
+        {(activeScreen === 'explore' || activeScreen === 'chat') && (
           <Screen1_Home
+            initiallyOpen={activeScreen === 'chat'}
             onAskAria={onAskAria}
             onNavigateToScreen={setActiveScreen}
             onQuickOrder={onQuickOrder}
@@ -108,15 +108,6 @@ export default function CustomerPortal({
           />
         )}
 
-        {activeScreen === 'chat' && (
-          <Screen2_Chat
-            onNavigateToScreen={setActiveScreen}
-            onShowToast={showToast}
-            initialPrompt={chatPrompt}
-            currentUser={currentUser}
-            currentLocation={currentLocation}
-          />
-        )}
 
         {activeScreen === 'needs_ok' && (
           <Screen3_NeedsOK

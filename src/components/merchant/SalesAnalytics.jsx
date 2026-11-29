@@ -34,7 +34,9 @@ function SalesChart({ data, height = 200 }) {
   const chartHeight = height - padding.top - padding.bottom;
 
   const points = data.map((d, i) => ({
-    x: padding.left + (i / (data.length - 1)) * chartWidth,
+    x: data.length === 1
+      ? padding.left + chartWidth / 2
+      : padding.left + (i / (data.length - 1)) * chartWidth,
     y: padding.top + chartHeight - ((d.value - minValue) / range) * chartHeight,
     ...d
   }));
@@ -161,28 +163,47 @@ function SalesChart({ data, height = 200 }) {
   );
 }
 
-export default function SalesAnalytics({ salesData = null }) {
+export default function SalesAnalytics({ salesData = [] }) {
   const [dateRange, setDateRange] = useState('Last 30 days');
   const [showDateMenu, setShowDateMenu] = useState(false);
+  const [now] = useState(() => Date.now());
 
   const dateOptions = ['Last 7 days', 'Last 30 days', 'Last 90 days', 'This year'];
-
-  // Demo data if no real data provided
-  const demoData = [
-    { label: 'Week 1', value: 125000 },
-    { label: 'Week 2', value: 148000 },
-    { label: 'Week 3', value: 132000 },
-    { label: 'Week 4', value: 167000 },
-    { label: 'Week 5', value: 189000 },
-    { label: 'Week 6', value: 156000 },
-    { label: 'Week 7', value: 178000 },
-    { label: 'Week 8', value: 195000 }
-  ];
-
-  const data = salesData || demoData;
+  const currentDate = new Date(now);
+  const cutoff = dateRange === 'This year'
+    ? new Date(currentDate.getFullYear(), 0, 1)
+    : new Date(now - Number(dateRange.match(/\d+/)?.[0] || 30) * 24 * 60 * 60 * 1000);
+  const filteredSales = (Array.isArray(salesData) ? salesData : []).filter((sale) =>
+    Number.isFinite(sale.timestamp) && sale.timestamp >= cutoff.getTime() && sale.timestamp <= now
+  );
+  const buckets = new Map();
+  filteredSales.forEach((sale) => {
+    const date = new Date(sale.timestamp);
+    date.setHours(0, 0, 0, 0);
+    if (dateRange !== 'Last 7 days') {
+      date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+    }
+    const key = date.toISOString().slice(0, 10);
+    buckets.set(key, (buckets.get(key) || 0) + sale.value);
+  });
+  const data = [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({
+    label: new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+    value
+  }));
   const totalSales = data.reduce((sum, d) => sum + d.value, 0);
-  const avgSales = totalSales / data.length;
-  const maxSales = Math.max(...data.map(d => d.value));
+  const avgSales = data.length ? totalSales / data.length : null;
+  const maxSales = data.length ? Math.max(...data.map(d => d.value)) : null;
+  const midpoint = Math.ceil(data.length / 2);
+  const previousAverage = midpoint > 0
+    ? data.slice(0, midpoint).reduce((sum, point) => sum + point.value, 0) / midpoint
+    : 0;
+  const recent = data.slice(midpoint);
+  const recentAverage = recent.length
+    ? recent.reduce((sum, point) => sum + point.value, 0) / recent.length
+    : 0;
+  const growth = recent.length && previousAverage > 0
+    ? `${recentAverage >= previousAverage ? '+' : ''}${((recentAverage - previousAverage) / previousAverage * 100).toFixed(1)}%`
+    : '—';
 
   return (
     <div style={{
@@ -300,7 +321,7 @@ export default function SalesAnalytics({ salesData = null }) {
             Average
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ink)' }}>
-            ₹{avgSales.toLocaleString('en-IN')}
+            {avgSales == null ? '—' : `₹${avgSales.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`}
           </div>
         </div>
         <div>
@@ -308,7 +329,7 @@ export default function SalesAnalytics({ salesData = null }) {
             Peak
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ink)' }}>
-            ₹{maxSales.toLocaleString('en-IN')}
+            {maxSales == null ? '—' : `₹${maxSales.toLocaleString('en-IN')}`}
           </div>
         </div>
         <div>
@@ -321,10 +342,10 @@ export default function SalesAnalytics({ salesData = null }) {
             gap: '4px',
             fontSize: '20px',
             fontWeight: 700,
-            color: '#166534'
+            color: growth.startsWith('-') ? '#B91C1C' : '#166534'
           }}>
-            <TrendingUp size={18} />
-            +12.5%
+            {growth.startsWith('-') ? null : <TrendingUp size={18} />}
+            {growth}
           </div>
         </div>
       </div>

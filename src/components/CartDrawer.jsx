@@ -1,12 +1,63 @@
-import React from 'react';
-import { X, ShieldCheck, Clock, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, ShieldCheck, Clock, CheckCircle2, Trash2, ShoppingBag } from 'lucide-react';
+import { fetchCart, removeFromCart, clearCart } from '../services/api';
 
 export default function CartDrawer({
   isOpen,
   onClose,
   orders,
+  currentUser,
+  onShowToast,
   onNavigateToScreen
 }) {
+  const [cartItems, setCartItems] = useState([]);
+  const [cartTotal, setCartTotal] = useState(0);
+  const [loadingCart, setLoadingCart] = useState(false);
+
+  const userId = currentUser?.id || 'usr_priya';
+
+  const loadCart = async () => {
+    setLoadingCart(true);
+    try {
+      const data = await fetchCart(userId);
+      if (data && Array.isArray(data.items)) {
+        setCartItems(data.items);
+        setCartTotal(Number(data.total || 0));
+      }
+    } catch {
+      // ignore offline
+    } finally {
+      setLoadingCart(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      loadCart();
+    }
+  }, [isOpen, userId]);
+
+  const handleRemoveItem = async (productId) => {
+    try {
+      await removeFromCart(userId, productId);
+      onShowToast?.('Item removed from cart', 'info');
+      await loadCart();
+    } catch (err) {
+      onShowToast?.(err.message || 'Failed to remove item', 'error');
+    }
+  };
+
+  const handleClearCart = async () => {
+    try {
+      await clearCart(userId);
+      setCartItems([]);
+      setCartTotal(0);
+      onShowToast?.('Cart cleared', 'info');
+    } catch {
+      onShowToast?.('Could not clear cart', 'error');
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -44,8 +95,63 @@ export default function CartDrawer({
           </button>
         </div>
 
-        {/* Orders in bag / pending hold */}
+        {/* Saved Cart Items + Orders in bag / pending hold */}
         <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {cartItems.length > 0 && (
+            <div style={{
+              borderRadius: '16px',
+              border: '1px solid var(--forest-green-border, #BBF7D0)',
+              padding: '14px',
+              backgroundColor: '#F0FDF4'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--forest-green)', textTransform: 'uppercase' }}>
+                  <ShoppingBag size={14} />
+                  <span>Saved Cart ({cartItems.length})</span>
+                </div>
+                <button
+                  onClick={handleClearCart}
+                  style={{ fontSize: '11px', color: '#B91C1C', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600 }}
+                >
+                  Clear all
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {cartItems.map((item) => (
+                  <div key={item.product_id} style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    gap: '10px', backgroundColor: '#FFFFFF', padding: '10px 12px', borderRadius: '10px',
+                    border: '1px solid var(--border-cream)'
+                  }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {item.product_name}
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--forest-green)', fontWeight: 700 }}>
+                        ₹{Number(item.price || 0).toLocaleString('en-IN')} × {item.quantity || 1}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleRemoveItem(item.product_id)}
+                      title="Remove from cart"
+                      style={{ padding: '6px', borderRadius: '8px', border: 'none', background: '#FEF2F2', color: '#B91C1C', cursor: 'pointer' }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #DCFCE7', fontSize: '13.5px', fontWeight: 700 }}>
+                <span>Cart Subtotal</span>
+                <span style={{ color: 'var(--forest-green)' }}>₹{cartTotal.toLocaleString('en-IN')}</span>
+              </div>
+            </div>
+          )}
+          {loadingCart && cartItems.length === 0 && (
+            <div style={{ fontSize: '12px', color: 'var(--ink-muted)', textAlign: 'center', padding: '8px' }}>
+              Syncing saved cart…
+            </div>
+          )}
           {orders.map((order) => (
             <div 
               key={order.id}

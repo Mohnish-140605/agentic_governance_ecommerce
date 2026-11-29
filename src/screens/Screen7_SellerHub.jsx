@@ -7,6 +7,10 @@ import GovernanceOverview from '../components/merchant/GovernanceOverview';
 import SLAOverview from '../components/merchant/SLAOverview';
 import VendorOrderInbox from '../components/merchant/VendorOrderInbox';
 import PDFCatalogUploader from '../components/merchant/PDFCatalogUploader';
+import SalesAnalytics from '../components/merchant/SalesAnalytics';
+import MerchantIntelligence from '../components/merchant/MerchantIntelligence';
+import InventoryManager from '../components/merchant/InventoryManager';
+import RevenueDashboard from '../components/merchant/RevenueDashboard';
 import {
   fetchAuditLogs,
   fetchGovernanceSummary,
@@ -123,6 +127,20 @@ export default function Screen7_SellerHub({
       timestamp: order.timestamp || formatTimestamp(order.created_at)
     }));
   }, [backendData]);
+
+  const completedOrders = useMemo(
+    () => displayOrders.filter((order) => ['placed', 'dispatched'].includes(order.status)),
+    [displayOrders]
+  );
+
+  const salesData = useMemo(() => completedOrders.map((order) => {
+    const createdAt = Number(order.created_at);
+    const timestamp = Number.isFinite(createdAt) && createdAt > 0
+      ? createdAt * 1000
+      : Date.parse(order.timestamp);
+    return { timestamp, value: Number(order.price) || 0 };
+  }).filter((order) => Number.isFinite(order.timestamp) && order.value > 0)
+    .sort((a, b) => a.timestamp - b.timestamp), [completedOrders]);
 
   const displayListings = useMemo(
     () => Array.isArray(backendData?.listings) ? backendData.listings : [],
@@ -289,6 +307,16 @@ export default function Screen7_SellerHub({
           listingsUnavailable={!Array.isArray(backendData?.listings)}
         />
 
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))', gap: '20px', marginBottom: '20px' }}>
+          <SalesAnalytics salesData={salesData} />
+          <MerchantIntelligence
+            listings={displayListings}
+            orders={displayOrders}
+            isAvailable={Array.isArray(backendData?.listings) && Array.isArray(backendData?.orders)}
+            onViewInsights={(category, insight) => onShowToast?.(`${category.replace(/_/g, ' ')}: ${insight.description}`)}
+          />
+        </div>
+
         <div className="dashboard-grid" style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))',
@@ -305,6 +333,38 @@ export default function Screen7_SellerHub({
             isAvailable={Array.isArray(backendData?.orders)}
             onViewOrder={(order) => onShowToast?.(`Viewing order ${order.id}`)}
           />
+        </div>
+
+        <div className="dashboard-grid" style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))',
+          gap: '20px',
+          marginBottom: '20px'
+        }}>
+          <div style={{
+            backgroundColor: 'var(--bg-cream-subtle, #FFFFFF)',
+            border: '1px solid var(--border-cream)',
+            borderRadius: '18px',
+            padding: '20px',
+            boxShadow: 'var(--shadow-warm-sm)'
+          }}>
+            <InventoryManager
+              vendorId={currentUser?.vendor_id || ''}
+              onShowToast={onShowToast}
+            />
+          </div>
+          <div style={{
+            backgroundColor: 'var(--bg-cream-subtle, #FFFFFF)',
+            border: '1px solid var(--border-cream)',
+            borderRadius: '18px',
+            padding: '20px',
+            boxShadow: 'var(--shadow-warm-sm)'
+          }}>
+            <RevenueDashboard
+              vendorId={currentUser?.vendor_id || 'VEN-BLR-001'}
+              onShowToast={onShowToast}
+            />
+          </div>
         </div>
 
         <div className="dashboard-grid" style={{

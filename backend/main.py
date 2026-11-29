@@ -142,7 +142,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=[
         "Content-Type", "Authorization", "X-Correlation-ID",
         "X-Cairn-API-Key", "X-Cairn-Vendor-Id"
@@ -235,6 +235,14 @@ async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...
     gov_res: Optional[GovernanceResult] = state.get("governance_result")
     proposal: Optional[ActionProposal] = state.get("proposal")
 
+    if explicit_order and (
+        not proposal or not proposal.metadata.get("is_merchant_listing")
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="No in-stock merchant catalog product matched this order. No order was recorded."
+        )
+
     gov_latency = gov_res.evaluation_latency_ms if gov_res else 0.0
     llm_latency = max(0.0, t_total_ms - gov_latency)
 
@@ -307,14 +315,15 @@ async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...
             detail="The governance decision could not be persisted. No order was confirmed."
         )
 
-    sla_monitor.record_transaction(
-        endpoint="/api/agents/chat",
-        llm_latency_ms=llm_latency,
-        gov_latency_ms=gov_latency,
-        structured_valid=(proposal is not None),
-        governance_enforced=(gov_res is not None),
-        audit_logged=audit_logged
-    )
+    if proposal and gov_res:
+        sla_monitor.record_transaction(
+            endpoint="/api/agents/chat",
+            llm_latency_ms=llm_latency,
+            gov_latency_ms=gov_latency,
+            structured_valid=True,
+            governance_enforced=True,
+            audit_logged=audit_logged
+        )
 
     # Fetch live online matches dynamically for the user's query
     live_online_products = product_fetcher.search_online_products(query, limit=5)
@@ -335,16 +344,51 @@ async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...
 
 
 @app.get("/api/products/search")
-async def search_live_products(q: str = "", limit: int = 6):
+async def search_live_products(
+    q: str = "",
+    limit: int = 6,
+    category: Optional[str] = None,
+    min_price: Optional[float] = None,
+    max_price: Optional[float] = None,
+    sort: Optional[str] = None,  # price_asc, price_desc, rating, relevance
+    in_stock_only: bool = False,
+):
     """
-    Search and fetch real online products in real time with pricing in INR.
+    Enhanced product search with category filter, price range, sort, and stock filter.
     100% Free - no API key needed.
     """
-    if not q.strip():
+    if not q.strip() and not category:
         return {"query": "", "results": []}
-    
-    results = product_fetcher.search_online_products(q, limit=limit)
-    
+
+    effective_query = q.strip() or (category or "")
+    results = product_fetcher.search_online_products(effective_query, limit=max(limit, 12))
+
+    # Apply filters
+    if category:
+        cat_lower = category.lower()
+        results = [r for r in results if cat_lower in (r.get("category") or "").lower()]
+    if min_price is not None:
+        results = [r for r in results if float(r.get("price", 0)) >= min_price]
+    if max_price is not None:
+        results = [r for r in results if float(r.get("price", 0)) <= max_price]
+    if in_stock_only:
+        results = [r for r in results if int(r.get("stock", 0)) > 0]
+
+    # Apply sort
+    if sort == "price_asc":
+        results.sort(key=lambda x: float(x.get("price", 0)))
+    elif sort == "price_desc":
+        results.sort(key=lambda x: float(x.get("price", 0)), reverse=True)
+    elif sort == "rating":
+        def _rating_val(r):
+            try:
+                return float(str(r.get("rating", "0")).split()[0])
+            except Exception:
+                return 0.0
+        results.sort(key=_rating_val, reverse=True)
+
+    results = results[:limit]
+
     # Audit each product proposal against active governance rules
     audited_results = []
     for item in results:
@@ -369,10 +413,12 @@ async def search_live_products(q: str = "", limit: int = 6):
                 "audit_hash": gov_eval.audit_hash[:16] + "..."
             }
         })
-        
+
     return {
-        "query": q,
+        "query": effective_query,
         "count": len(audited_results),
+        "filters": {"category": category, "min_price": min_price, "max_price": max_price,
+                    "sort": sort, "in_stock_only": in_stock_only},
         "results": audited_results
     }
 
@@ -631,13 +677,16 @@ async def upload_merchant_catalog(
     if not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF catalog files (.pdf) are supported.")
     
+    max_catalog_bytes = 15 * 1024 * 1024
     try:
-        content = await file.read()
+        content = await file.read(max_catalog_bytes + 1)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to read uploaded file: {str(e)}")
 
     if not content:
         raise HTTPException(status_code=400, detail="The uploaded PDF file is empty.")
+    if len(content) > max_catalog_bytes:
+        raise HTTPException(status_code=413, detail="Catalog PDFs must be 15 MB or smaller.")
 
     extracted_products = parse_pdf_catalog(content)
     if not extracted_products:
@@ -649,13 +698,12 @@ async def upload_merchant_catalog(
     merchant = (merchant_name or "").strip() or "Verified Artisan Studio"
     assigned_vendor_id = (vendor_id or "").strip() or "VEN-BLR-001"
 
-    # Fetch active vendors so products are registered across the local vendor fulfillment network
-    vendors_list = store.list_vendors()
-    
-    published_products = []
+    vendors_list = marketplace_store.list_vendors()
+    evaluated_products = []
+    rejected_products = []
     from .models.database import SessionLocal
     from sqlalchemy import text
-    
+
     for prod in extracted_products:
         prod_id = prod["id"]
         prod_name = prod["name"]
@@ -680,7 +728,6 @@ async def upload_merchant_catalog(
         )
         gov_res = workflow.governance_engine.evaluate(proposal)
         
-        # Log to audit ledger
         try:
             db.log_audit_record(
                 proposal_id=proposal.proposal_id,
@@ -697,50 +744,22 @@ async def upload_merchant_catalog(
                 explainability=gov_res.explainability
             )
         except Exception as err:
-            _log("warning", "pdf_catalog_audit_log_failed", error=str(err))
+            _log("error", "pdf_catalog_audit_log_failed", error=str(err), product_id=prod_id)
+            raise HTTPException(
+                status_code=503,
+                detail="Catalog audit could not be recorded; no products were published."
+            ) from err
 
-        # 2. Store in persistent merchant_listings table
-        db.add_listing(
-            listing_id=prod_id,
-            name=prod_name,
-            merchant=merchant,
-            price=price,
-            stock=stock,
-            category=category,
-            badge=badge,
-            status="Verified & Active",
-            specs=specs,
-            vendor_id=assigned_vendor_id
-        )
+        if not gov_res.execution_permitted:
+            rejected_products.append({
+                "id": prod_id,
+                "name": prod_name,
+                "reason": gov_res.reason_text,
+                "governance_decision": gov_res.decision.value
+            })
+            continue
 
-        # 3. Register offers into vendor_products across the vendor network
-        # This enables location-based nearby vendor assignment!
-        price_paise = int(round(price * 100))
-        try:
-            with SessionLocal() as session:
-                for v in vendors_list:
-                    vid = v["id"]
-                    v_offer_id = f"vp-{vid[-7:]}-{prod_id[-8:]}"
-                    session.execute(text("""
-                        INSERT OR REPLACE INTO vendor_products
-                        (id, vendor_id, product_id, product_name, category, price_paise, stock, specs, status, created_at)
-                        VALUES (:id, :vid, :pid, :pname, :cat, :price_paise, :stock, :specs, 'active', :ts)
-                    """), {
-                        "id": v_offer_id,
-                        "vid": vid,
-                        "pid": prod_id,
-                        "pname": prod_name,
-                        "cat": category,
-                        "price_paise": price_paise,
-                        "stock": stock,
-                        "specs": specs,
-                        "ts": time.time()
-                    })
-                session.commit()
-        except Exception as vp_err:
-            _log("warning", "vendor_products_sync_failed", error=str(vp_err))
-
-        published_products.append({
+        evaluated_products.append({
             "id": prod_id,
             "name": prod_name,
             "price": price,
@@ -748,16 +767,62 @@ async def upload_merchant_catalog(
             "category": category,
             "specs": specs,
             "merchant": merchant,
+            "vendor_id": assigned_vendor_id,
+            "badge": badge,
+            "status": "Verified & Active",
             "governance_decision": gov_res.decision.value
         })
 
-    _log("info", "pdf_catalog_uploaded", product_count=len(published_products), merchant=merchant)
+    if not evaluated_products:
+        raise HTTPException(
+            status_code=409,
+            detail="No products passed governance. The catalog was not published."
+        )
+
+    try:
+        with SessionLocal() as session:
+            for product in evaluated_products:
+                session.execute(text("""
+                    INSERT OR REPLACE INTO merchant_listings
+                    (id,name,merchant,price,stock,category,badge,status,specs,vendor_id,created_at)
+                    VALUES (:id,:name,:merchant,:price,:stock,:category,:badge,:status,:specs,:vendor_id,:ts)
+                """), {**product, "ts": time.time()})
+
+                price_paise = int(round(product["price"] * 100))
+                for vendor in vendors_list:
+                    vendor_id_for_offer = vendor["id"]
+                    offer_id = f"vp-{vendor_id_for_offer[-7:]}-{product['id'][-8:]}"
+                    session.execute(text("""
+                        INSERT OR REPLACE INTO vendor_products
+                        (id, vendor_id, product_id, product_name, category, price_paise, stock, specs, status, created_at)
+                        VALUES (:id, :vendor_id, :product_id, :product_name, :category, :price_paise, :stock, :specs, 'active', :ts)
+                    """), {
+                        "id": offer_id,
+                        "vendor_id": vendor_id_for_offer,
+                        "product_id": product["id"],
+                        "product_name": product["name"],
+                        "category": product["category"],
+                        "price_paise": price_paise,
+                        "stock": product["stock"],
+                        "specs": product["specs"],
+                        "ts": time.time()
+                    })
+            session.commit()
+    except Exception as err:
+        _log("error", "pdf_catalog_publish_failed", error=str(err), product_count=len(evaluated_products))
+        raise HTTPException(
+            status_code=503,
+            detail="Catalog products could not be saved; no products were published."
+        ) from err
+
+    _log("info", "pdf_catalog_uploaded", product_count=len(evaluated_products), merchant=merchant)
 
     return {
-        "status": "success",
-        "message": f"Successfully parsed and published {len(published_products)} products from PDF catalog.",
-        "count": len(published_products),
-        "products": published_products
+        "status": "success" if not rejected_products else "partial",
+        "message": f"Published {len(evaluated_products)} of {len(extracted_products)} products from the catalog.",
+        "count": len(evaluated_products),
+        "products": evaluated_products,
+        "rejected_products": rejected_products
     }
 
 
@@ -1248,6 +1313,476 @@ async def sse_events(request: Request, scope: str):
     return StreamingResponse(event_generator(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
                                       "X-Accel-Buffering": "no"})
+
+
+
+# ── Product Detail Endpoint ────────────────────────────────────────────────
+
+@app.get("/api/products/{product_id}/detail")
+async def get_product_detail(product_id: str, lat: Optional[float] = None,
+                              lng: Optional[float] = None, locality: Optional[str] = None):
+    """
+    Returns full product details: specs, merchant info, vendor offers, stock level,
+    governance status, and estimated delivery.
+    """
+    # First check our merchant listings (highest priority — real catalog data)
+    from sqlalchemy import text as _text
+    with db._get_session() as s:
+        row = s.execute(_text(
+            "SELECT * FROM merchant_listings WHERE id=:id LIMIT 1"
+        ), {"id": product_id}).mappings().first()
+
+    if row:
+        listing = dict(row)
+        # Find vendor offers for this product
+        buyer = resolve_buyer_location({"lat": lat, "lng": lng, "locality": locality})
+        offers_data = find_eligible_vendors(product_id, buyer)
+
+        # Governance audit
+        proposal = ActionProposal(
+            agent_id="agt_aria_detail",
+            agent_role=AgentRole.BUYER_AGENT,
+            action_type=ActionType.PROPOSE_ORDER,
+            product_id=product_id,
+            product_name=listing.get("name", ""),
+            requested_price=float(listing.get("price", 0)),
+            merchant_id=listing.get("merchant", "Verified Merchant"),
+            metadata={"specs": listing.get("specs", ""), "category": listing.get("category", "")}
+        )
+        gov_eval = workflow.governance_engine.evaluate(proposal)
+
+        return {
+            "source": "merchant_catalog",
+            "id": product_id,
+            "name": listing.get("name"),
+            "price": listing.get("price"),
+            "category": listing.get("category"),
+            "specs": listing.get("specs") or "",
+            "merchant": listing.get("merchant"),
+            "vendor_id": listing.get("vendor_id"),
+            "stock": listing.get("stock"),
+            "badge": listing.get("badge"),
+            "status": listing.get("status"),
+            "created_at": listing.get("created_at"),
+            "vendor_offers": offers_data.get("vendors", [])[:5],
+            "governance": {
+                "decision": gov_eval.decision.value,
+                "reason_code": gov_eval.reason_code,
+                "reason_text": gov_eval.reason_text,
+                "risk_score": gov_eval.risk.composite_score,
+                "execution_permitted": gov_eval.execution_permitted,
+            },
+            "estimated_delivery": _estimate_delivery(offers_data.get("vendors", []))
+        }
+
+    # Fallback to online product search
+    results = product_fetcher.search_online_products(product_id.replace("-", " "), limit=3)
+    for item in results:
+        if item["id"] == product_id:
+            proposal = ActionProposal(
+                agent_id="agt_aria_detail",
+                agent_role=AgentRole.BUYER_AGENT,
+                action_type=ActionType.PROPOSE_ORDER,
+                product_id=item["id"],
+                product_name=item["name"],
+                requested_price=float(item["price"]),
+                merchant_id=item.get("brand", "Online Merchant"),
+                metadata={"specs": item.get("specs", "")}
+            )
+            gov_eval = workflow.governance_engine.evaluate(proposal)
+            return {
+                "source": "online",
+                **item,
+                "governance": {
+                    "decision": gov_eval.decision.value,
+                    "reason_code": gov_eval.reason_code,
+                    "reason_text": gov_eval.reason_text,
+                    "risk_score": gov_eval.risk.composite_score,
+                    "execution_permitted": gov_eval.execution_permitted,
+                },
+                "estimated_delivery": "2–5 business days"
+            }
+
+    raise HTTPException(status_code=404, detail="Product not found.")
+
+
+def _estimate_delivery(vendors: list) -> str:
+    """Calculate estimated delivery string based on nearest vendor distance."""
+    if not vendors:
+        return "3–7 business days"
+    nearest = vendors[0] if vendors else {}
+    dist = float(nearest.get("distance_km", 999))
+    if dist <= 5:
+        return "⚡ Same day delivery"
+    if dist <= 15:
+        return "🚀 Next day delivery"
+    if dist <= 50:
+        return "📦 2–3 business days"
+    return "📮 3–7 business days"
+
+
+# ── Delivery Estimate Endpoint ─────────────────────────────────────────────
+
+@app.get("/api/delivery/estimate")
+async def delivery_estimate(
+    product_id: str,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    locality: Optional[str] = None
+):
+    """
+    Returns estimated delivery time, distance, and nearest vendor for a product.
+    """
+    buyer = resolve_buyer_location({"lat": lat, "lng": lng, "locality": locality})
+    offers_data = find_eligible_vendors(product_id, buyer)
+    vendors = offers_data.get("vendors", [])
+
+    if not vendors:
+        return {
+            "product_id": product_id,
+            "buyer_locality": buyer.get("locality"),
+            "available": False,
+            "message": "No vendors currently stock this product in your area.",
+            "estimated_delivery": "Contact support"
+        }
+
+    nearest = vendors[0]
+    dist_km = float(nearest.get("distance_km", 999))
+    store_name = nearest.get("store_name", "Local Partner")
+
+    # Estimate based on distance
+    if dist_km <= 5:
+        label = "⚡ Same day delivery"
+        hours = "2–4 hours"
+    elif dist_km <= 15:
+        label = "🚀 Next day delivery"
+        hours = "12–24 hours"
+    elif dist_km <= 50:
+        label = "📦 2–3 business days"
+        hours = "48–72 hours"
+    else:
+        label = "📮 3–7 business days"
+        hours = "72–168 hours"
+
+    return {
+        "product_id": product_id,
+        "buyer_locality": buyer.get("locality"),
+        "available": True,
+        "nearest_vendor": {
+            "id": nearest.get("vendor_id"),
+            "name": store_name,
+            "locality": nearest.get("locality"),
+            "distance_km": dist_km,
+            "price": nearest.get("price_paise", 0) / 100.0,
+            "stock": nearest.get("stock", 0),
+        },
+        "estimated_delivery": label,
+        "estimated_hours": hours,
+        "vendor_count": len(vendors),
+    }
+
+
+# ── Simulated Delivery Status Update ──────────────────────────────────────
+
+@app.post("/api/delivery/update")
+async def delivery_status_update(payload: Dict[str, Any] = Body(...)):
+    """
+    Simulated carrier delivery status webhook.
+    Advances order status: dispatched → out_for_delivery → delivered.
+    Body: {order_id, status: 'out_for_delivery'|'delivered', carrier_name?, tracking_ref?}
+    """
+    order_id = (payload.get("order_id") or "").strip()
+    new_status = (payload.get("status") or "").strip().lower()
+    if not order_id:
+        raise HTTPException(status_code=400, detail="order_id is required.")
+    if new_status not in ("out_for_delivery", "delivered"):
+        raise HTTPException(status_code=400,
+                            detail="status must be 'out_for_delivery' or 'delivered'.")
+
+    carrier_name = payload.get("carrier_name")
+    tracking_ref = payload.get("tracking_ref")
+
+    # Map internal status
+    internal_status = "dispatched" if new_status == "out_for_delivery" else "delivered"
+    if not db.update_order_status(order_id, internal_status,
+                                   tracking_ref=tracking_ref, carrier_name=carrier_name):
+        raise HTTPException(status_code=404, detail=f"Order {order_id} not found.")
+
+    _log("info", "delivery_status_updated", order_id=order_id, status=new_status)
+    return {
+        "status": "UPDATED",
+        "order_id": order_id,
+        "delivery_status": new_status,
+        "internal_status": internal_status,
+        "message": f"Order {order_id} delivery status updated to '{new_status}'."
+    }
+
+
+# ── Inventory Management (Merchant) ────────────────────────────────────────
+
+@app.patch("/api/listings/{listing_id}/stock")
+async def update_listing_stock(listing_id: str, payload: Dict[str, Any] = Body(...)):
+    """
+    Merchant updates stock quantity for a listing.
+    Body: {stock: int, vendor_id?: str}
+    Also updates all vendor_products rows for this product to match new stock.
+    """
+    try:
+        new_stock = int(payload.get("stock", -1))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="stock must be an integer.")
+    if new_stock < 0:
+        raise HTTPException(status_code=400, detail="stock must be >= 0.")
+
+    from sqlalchemy import text as _text
+    with db._get_session() as s:
+        # Check listing exists
+        row = s.execute(_text("SELECT id FROM merchant_listings WHERE id=:id"),
+                        {"id": listing_id}).first()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Listing {listing_id} not found.")
+        # Update merchant_listings stock
+        s.execute(_text("UPDATE merchant_listings SET stock=:stock WHERE id=:id"),
+                  {"stock": new_stock, "id": listing_id})
+        # Update all vendor_products rows for this product
+        s.execute(_text("UPDATE vendor_products SET stock=:stock WHERE product_id=:pid"),
+                  {"stock": new_stock, "pid": listing_id})
+        # Auto-update status based on stock
+        new_status = "Verified & Active" if new_stock > 0 else "Out of Stock"
+        s.execute(_text("UPDATE merchant_listings SET status=:status WHERE id=:id"),
+                  {"status": new_status, "id": listing_id})
+        s.commit()
+
+    _log("info", "listing_stock_updated", listing_id=listing_id, new_stock=new_stock)
+    return {
+        "status": "UPDATED",
+        "listing_id": listing_id,
+        "new_stock": new_stock,
+        "listing_status": new_status,
+        "message": f"Stock for {listing_id} updated to {new_stock} units."
+    }
+
+
+@app.patch("/api/listings/{listing_id}/price")
+async def update_listing_price(listing_id: str, payload: Dict[str, Any] = Body(...)):
+    """
+    Merchant proposes a price update for a listing.
+    Goes through governance before persisting.
+    Body: {price: float, merchant_name?: str}
+    """
+    try:
+        new_price = float(payload.get("price", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="price must be numeric.")
+    if not math.isfinite(new_price) or new_price <= 0:
+        raise HTTPException(status_code=400, detail="price must be greater than zero.")
+
+    from sqlalchemy import text as _text
+    with db._get_session() as s:
+        row = s.execute(_text(
+            "SELECT id, name, merchant, category FROM merchant_listings WHERE id=:id"
+        ), {"id": listing_id}).mappings().first()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Listing {listing_id} not found.")
+        listing = dict(row)
+
+    # Governance check on new price
+    proposal = ActionProposal(
+        agent_id="merchant_studio",
+        agent_role=AgentRole.MERCHANT_AGENT,
+        action_type=ActionType.CREATE_LISTING,
+        product_id=listing_id,
+        product_name=listing.get("name", ""),
+        category=listing.get("category", "Living"),
+        requested_price=new_price,
+        merchant_name=payload.get("merchant_name") or listing.get("merchant", ""),
+        user_id=None,
+        metadata={"listing_price": new_price}
+    )
+    gov_res = workflow.governance_engine.evaluate(proposal)
+    if not gov_res.execution_permitted:
+        return JSONResponse(status_code=409, content={
+            "status": gov_res.decision.value,
+            "governance": {"decision": gov_res.decision.value,
+                           "reason_code": gov_res.reason_code,
+                           "reason_text": gov_res.reason_text},
+            "message": f"Price update for '{listing.get('name')}' was not approved by governance."
+        })
+
+    with db._get_session() as s:
+        s.execute(_text("UPDATE merchant_listings SET price=:price WHERE id=:id"),
+                  {"price": new_price, "id": listing_id})
+        # Update vendor_products price too
+        price_paise = int(round(new_price * 100))
+        s.execute(_text("UPDATE vendor_products SET price_paise=:pp WHERE product_id=:pid"),
+                  {"pp": price_paise, "pid": listing_id})
+        s.commit()
+
+    _log("info", "listing_price_updated", listing_id=listing_id, new_price=new_price)
+    return {
+        "status": "UPDATED",
+        "listing_id": listing_id,
+        "new_price": new_price,
+        "governance": {"decision": gov_res.decision.value, "audit_hash": gov_res.audit_hash},
+        "message": f"Price updated to ₹{new_price:,.0f} and passed governance."
+    }
+
+
+# ── Cart Persistence ───────────────────────────────────────────────────────
+
+def _ensure_cart_table():
+    """Create cart table if not exists."""
+    from sqlalchemy import text as _text
+    with db._get_session() as s:
+        s.execute(_text("""CREATE TABLE IF NOT EXISTS cart_items (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            product_id TEXT NOT NULL,
+            product_name TEXT,
+            price REAL,
+            quantity INTEGER DEFAULT 1,
+            specs TEXT,
+            merchant TEXT,
+            category TEXT,
+            added_at REAL
+        )"""))
+        s.commit()
+
+
+_ensure_cart_table()
+
+
+@app.get("/api/cart/{user_id}")
+async def get_cart(user_id: str):
+    """Returns the persistent cart for a buyer."""
+    from sqlalchemy import text as _text
+    with db._get_session() as s:
+        rows = s.execute(_text(
+            "SELECT * FROM cart_items WHERE user_id=:uid ORDER BY added_at DESC"
+        ), {"uid": user_id}).mappings().all()
+    items = [dict(r) for r in rows]
+    total = sum(float(i.get("price", 0)) * int(i.get("quantity", 1)) for i in items)
+    return {"user_id": user_id, "count": len(items), "total": round(total, 2), "items": items}
+
+
+@app.post("/api/cart/{user_id}/add")
+async def add_to_cart(user_id: str, payload: Dict[str, Any] = Body(...)):
+    """Add or increment a product in the buyer's cart."""
+    product_id = (payload.get("product_id") or "").strip()
+    if not product_id:
+        raise HTTPException(status_code=400, detail="product_id is required.")
+    product_name = payload.get("product_name", product_id)
+    price = float(payload.get("price", 0))
+    quantity = max(1, int(payload.get("quantity", 1)))
+    specs = payload.get("specs", "")
+    merchant = payload.get("merchant", "")
+    category = payload.get("category", "")
+
+    from sqlalchemy import text as _text
+    item_id = f"cart-{user_id[:8]}-{product_id[:16]}"
+    with db._get_session() as s:
+        # Check if already in cart
+        existing = s.execute(_text(
+            "SELECT id, quantity FROM cart_items WHERE user_id=:uid AND product_id=:pid"
+        ), {"uid": user_id, "pid": product_id}).first()
+        if existing:
+            # Increment quantity
+            s.execute(_text(
+                "UPDATE cart_items SET quantity=quantity+:qty WHERE id=:id"
+            ), {"qty": quantity, "id": existing[0]})
+        else:
+            s.execute(_text("""INSERT INTO cart_items
+                (id, user_id, product_id, product_name, price, quantity, specs, merchant, category, added_at)
+                VALUES (:id,:uid,:pid,:pname,:price,:qty,:specs,:merchant,:category,:ts)
+            """), {"id": item_id, "uid": user_id, "pid": product_id, "pname": product_name,
+                   "price": price, "qty": quantity, "specs": specs,
+                   "merchant": merchant, "category": category, "ts": time.time()})
+        s.commit()
+
+    return {"status": "ADDED", "item_id": item_id, "product_id": product_id,
+            "quantity": quantity, "message": f"'{product_name}' added to cart."}
+
+
+@app.delete("/api/cart/{user_id}/remove/{product_id}")
+async def remove_from_cart(user_id: str, product_id: str):
+    """Remove a product from the buyer's cart."""
+    from sqlalchemy import text as _text
+    with db._get_session() as s:
+        result = s.execute(_text(
+            "DELETE FROM cart_items WHERE user_id=:uid AND product_id=:pid"
+        ), {"uid": user_id, "pid": product_id})
+        s.commit()
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Cart item not found.")
+    return {"status": "REMOVED", "product_id": product_id}
+
+
+@app.delete("/api/cart/{user_id}/clear")
+async def clear_cart(user_id: str):
+    """Clear the buyer's entire cart."""
+    from sqlalchemy import text as _text
+    with db._get_session() as s:
+        s.execute(_text("DELETE FROM cart_items WHERE user_id=:uid"), {"uid": user_id})
+        s.commit()
+    return {"status": "CLEARED", "user_id": user_id}
+
+
+# ── Merchant Revenue Dashboard ─────────────────────────────────────────────
+
+@app.get("/api/vendor/{vendor_id}/revenue")
+async def vendor_revenue_dashboard(vendor_id: str, request: Request):
+    """
+    Returns revenue metrics for a merchant vendor:
+    total earnings, settled, pending, order counts by status.
+    """
+    from sqlalchemy import text as _text
+    with db._get_session() as s:
+        # Total orders allocated to this vendor
+        total_orders = s.execute(_text(
+            "SELECT COUNT(*) FROM vendor_allocations WHERE vendor_id=:vid"
+        ), {"vid": vendor_id}).scalar() or 0
+
+        # Settled (dispatched/delivered)
+        settled = s.execute(_text(
+            """SELECT COUNT(*), COALESCE(SUM(price_paise),0)
+               FROM vendor_allocations WHERE vendor_id=:vid AND status IN ('dispatched','delivered')"""
+        ), {"vid": vendor_id}).first() or (0, 0)
+
+        # Pending (allocated/acknowledged/accepted/preparing)
+        pending = s.execute(_text(
+            """SELECT COUNT(*), COALESCE(SUM(price_paise),0)
+               FROM vendor_allocations WHERE vendor_id=:vid AND status IN ('allocated','acknowledged','accepted','preparing')"""
+        ), {"vid": vendor_id}).first() or (0, 0)
+
+        # Recent allocations
+        recent = s.execute(_text(
+            """SELECT order_id, product_id, quantity, price_paise, status, created_at
+               FROM vendor_allocations WHERE vendor_id=:vid ORDER BY created_at DESC LIMIT 10"""
+        ), {"vid": vendor_id}).mappings().all()
+
+    settled_count, settled_paise = settled
+    pending_count, pending_paise = pending
+
+    # Platform commission is 2.5%
+    COMMISSION_RATE = 0.025
+    settled_gross = round(settled_paise / 100.0, 2)
+    settled_net = round(settled_gross * (1 - COMMISSION_RATE), 2)
+    commission = round(settled_gross * COMMISSION_RATE, 2)
+
+    return {
+        "vendor_id": vendor_id,
+        "summary": {
+            "total_orders": total_orders,
+            "settled_orders": settled_count,
+            "pending_orders": pending_count,
+            "gross_earnings_inr": settled_gross,
+            "commission_inr": commission,
+            "net_earnings_inr": settled_net,
+            "pending_value_inr": round(pending_paise / 100.0, 2),
+            "commission_rate_pct": COMMISSION_RATE * 100,
+        },
+        "recent_orders": [dict(r) for r in recent]
+    }
 
 
 @app.post("/api/voice/transcribe")

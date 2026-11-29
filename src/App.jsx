@@ -16,7 +16,6 @@ import BuyerLoginPage from './pages/BuyerLoginPage';
 import MerchantLoginPage from './pages/MerchantLoginPage';
 
 import Screen1_Home from './screens/Screen1_Home';
-import Screen2_Chat from './screens/Screen2_Chat_Copilot';
 import Screen3_NeedsOK from './screens/Screen3_NeedsOK';
 import Screen4_NotPlaced from './screens/Screen4_NotPlaced';
 import Screen5_Orders from './screens/Screen5_Orders';
@@ -368,9 +367,8 @@ export default function App() {
     try {
       // Backend expects order_id directly (CRN-XXXXX format)
       const result = await sendHumanApproval(orderId, 'TOKEN-EXPLICIT-AUTH', 'APPROVE', currentUser?.id || 'usr_priya');
-      // Accept AUTHORIZED or any truthy status as success
-      if (!result || (result.status && result.status !== 'AUTHORIZED')) {
-        // Still update local state optimistically so UI reflects the action
+      if (result?.status !== 'AUTHORIZED') {
+        throw new Error('The shared governance service did not authorize this order.');
       }
       setOrders((prev) => prev.map((order) => (
         order.id === orderId
@@ -392,23 +390,23 @@ export default function App() {
       return true;
     } catch (err) {
       console.error('Unable to confirm human approval:', err);
-      // Still update local state so the UI works even if backend is unreachable
-      setOrders((prev) => prev.map((order) => (
-        order.id === orderId ? { ...order, status: 'placed' } : order
-      )));
-      showToast(`✓ Order #${orderId} approved locally. Backend sync pending.`);
-      return true;
+      showToast(`Approval was not recorded: ${err.message}`);
+      return false;
     }
   };
 
   // ── Reject / release hold on order ────────────────────────────────────
   const handleRejectOrder = async (orderId) => {
     try {
-      await sendHumanApproval(orderId, 'TOKEN-EXPLICIT-RELEASE', 'REJECT', currentUser?.id || 'usr_priya');
+      const result = await sendHumanApproval(orderId, 'TOKEN-EXPLICIT-RELEASE', 'REJECT', currentUser?.id || 'usr_priya');
+      if (result?.status !== 'RELEASED') {
+        throw new Error('The shared governance service did not release this order.');
+      }
     } catch (err) {
       console.error('Unable to confirm order release:', err);
+      showToast(`Order was not released: ${err.message}`);
+      return false;
     }
-    // Always update locally regardless of backend response
     setOrders((prev) => prev.map((order) => (
       order.id === orderId
         ? { ...order, status: 'failed', flagReason: 'Approval rejected by buyer.' }
@@ -522,8 +520,9 @@ export default function App() {
         {/* CUSTOMER DASHBOARD VIEWS */}
         {dashboardMode === 'customer' && (
           <>
-            {activeScreen === 'explore' && (
+            {(activeScreen === 'explore' || activeScreen === 'chat') && (
               <Screen1_Home
+                initiallyOpen={activeScreen === 'chat'}
                 onAskAria={handleAskAria}
                 onNavigateToScreen={handleNavigateToScreen}
                 onQuickOrder={handleQuickOrder}
@@ -539,17 +538,6 @@ export default function App() {
                 onBlockedItemDetected={updateGuardrailItem}
                 chatPrompt={chatPrompt}
                 setChatPrompt={setChatPrompt}
-              />
-            )}
-            {activeScreen === 'chat' && (
-              <Screen2_Chat
-                onNavigateToScreen={handleNavigateToScreen}
-                onShowToast={showToast}
-                initialPrompt={chatPrompt}
-                currentUser={currentUser}
-                currentLocation={currentLocation}
-                rules={rules}
-                onGuardrailInfo={updateGuardrailItem}
               />
             )}
             {activeScreen === 'needs_ok' && (
@@ -684,6 +672,8 @@ export default function App() {
         isOpen={cartDrawerOpen}
         onClose={() => setCartDrawerOpen(false)}
         orders={orders}
+        currentUser={currentUser}
+        onShowToast={showToast}
         onNavigateToScreen={handleNavigateToScreen}
       />
 

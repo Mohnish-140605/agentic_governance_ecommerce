@@ -331,8 +331,16 @@ export default function PDFCatalogUploader({ onUploadSuccess, onShowToast, curre
             marginBottom: '12px'
           }}>
             <CheckCircle size={18} />
-            <span>Successfully extracted and published {uploadResult.count} products!</span>
+            <span>
+              Published {uploadResult.count} of {uploadResult.count + (uploadResult.rejected_products?.length || 0)} extracted products.
+            </span>
           </div>
+
+          {uploadResult.rejected_products?.length > 0 && (
+            <div style={{ marginBottom: '12px', color: '#92400E', fontSize: '12px' }}>
+              {uploadResult.rejected_products.map((product) => `${product.name}: ${product.reason}`).join(' ')}
+            </div>
+          )}
 
           <div style={{
             display: 'grid',

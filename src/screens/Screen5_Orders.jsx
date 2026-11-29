@@ -7,9 +7,11 @@ import {
   ShieldCheck,
   ChevronRight,
   X,
-  Truck
+  Truck,
+  PackageCheck
 } from 'lucide-react';
 import TrustReceipt from '../components/TrustReceipt';
+import { updateDeliveryStatus } from '../services/api';
 
 const ORDER_STATUS_LABELS = {
   allocated: 'Awaiting vendor',
@@ -26,6 +28,94 @@ const ORDER_STATUS_LABELS = {
 };
 
 const ACTIVE_ORDER_STATUSES = ['allocated', 'acknowledged', 'accepted', 'preparing'];
+
+const TIMELINE_STEPS = [
+  { key: 'placed', label: 'Placed' },
+  { key: 'confirmed', label: 'Confirmed' },
+  { key: 'preparing', label: 'Preparing' },
+  { key: 'dispatched', label: 'Dispatched' },
+  { key: 'delivered', label: 'Delivered' },
+];
+
+function getTimelineIndex(status) {
+  switch (status) {
+    case 'placed':
+    case 'allocated':
+      return 0;
+    case 'acknowledged':
+    case 'accepted':
+      return 1;
+    case 'preparing':
+      return 2;
+    case 'dispatched':
+      return 3;
+    case 'delivered':
+      return 4;
+    default:
+      return -1;
+  }
+}
+
+function OrderTimeline({ status }) {
+  const currentIdx = getTimelineIndex(status);
+  if (currentIdx < 0) return null;
+
+  return (
+    <div style={{
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: '12px',
+      padding: '10px 12px',
+      backgroundColor: '#FFFFFF',
+      borderRadius: '12px',
+      border: '1px solid var(--border-cream)',
+      gap: '4px'
+    }}>
+      {TIMELINE_STEPS.map((step, idx) => {
+        const done = idx <= currentIdx;
+        const active = idx === currentIdx;
+        return (
+          <React.Fragment key={step.key}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', minWidth: '52px' }}>
+              <div style={{
+                width: '18px',
+                height: '18px',
+                borderRadius: '50%',
+                backgroundColor: done ? 'var(--forest-green)' : 'var(--bg-cream-subtle)',
+                border: active ? '2px solid #86EFAC' : `1px solid ${done ? 'var(--forest-green)' : 'var(--border-cream)'}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#FFFFFF',
+                fontSize: '10px',
+                fontWeight: 700
+              }}>
+                {done ? '✓' : idx + 1}
+              </div>
+              <span style={{
+                fontSize: '10px',
+                fontWeight: active ? 700 : 500,
+                color: done ? 'var(--forest-green)' : 'var(--ink-muted)',
+                textAlign: 'center'
+              }}>
+                {step.label}
+              </span>
+            </div>
+            {idx < TIMELINE_STEPS.length - 1 && (
+              <div style={{
+                flex: 1,
+                height: '2px',
+                backgroundColor: idx < currentIdx ? 'var(--forest-green)' : 'var(--border-cream)',
+                marginBottom: '16px'
+              }} />
+            )}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
 
 function getOrderStatusMessage(order) {
   switch (order.status) {
@@ -67,6 +157,21 @@ export default function Screen5_Orders({
 }) {
   const [activeTab, setActiveTab] = useState('all');
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [updatingOrderId, setUpdatingOrderId] = useState(null);
+
+  const handleConfirmDelivery = async (e, order) => {
+    e.stopPropagation();
+    setUpdatingOrderId(order.id);
+    try {
+      await updateDeliveryStatus(order.id, 'delivered');
+      order.status = 'delivered';
+      onShowToast?.(`Order #${order.id} marked as delivered.`, 'success');
+    } catch (err) {
+      onShowToast?.(err.message || 'Could not update delivery status.', 'error');
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
 
   const filteredOrders = orders.filter((order) => {
     if (activeTab === 'all') return true;
@@ -256,8 +361,9 @@ export default function Screen5_Orders({
                   </div>
                 </div>
 
-                {/* Center: Friendly Status Line & Mini Trust Receipt */}
+                {/* Center: Friendly Status Line, Tracking Timeline & Mini Trust Receipt */}
                 <div>
+                  <OrderTimeline status={order.status} />
                   <div style={{
                     backgroundColor: 'var(--bg-cream-subtle)',
                     borderRadius: '14px',
@@ -320,6 +426,18 @@ export default function Screen5_Orders({
                       style={{ fontSize: '13px', padding: '8px 16px' }}
                     >
                       Authorize Now →
+                    </button>
+                  )}
+
+                  {order.status === 'dispatched' && (
+                    <button
+                      className="pill-button-primary"
+                      disabled={updatingOrderId === order.id}
+                      onClick={(e) => handleConfirmDelivery(e, order)}
+                      style={{ fontSize: '13px', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: '6px' }}
+                    >
+                      <PackageCheck size={14} />
+                      {updatingOrderId === order.id ? 'Updating…' : 'Confirm Delivery'}
                     </button>
                   )}
                 </div>

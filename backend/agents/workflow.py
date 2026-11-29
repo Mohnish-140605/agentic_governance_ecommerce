@@ -84,8 +84,9 @@ class MultiAgentCommerceWorkflow:
             system_prompt="You are Aria, a mindful Buyer Agent fiduciary representing the customer."
         )
         proposal = self.buyer_agent.search_and_propose(query)
-        proposal.metadata["llm_provider"] = llm_thought["provider"]
-        proposal.metadata["llm_thought"] = llm_thought["text"]
+        if proposal:
+            proposal.metadata["llm_provider"] = llm_thought["provider"]
+            proposal.metadata["llm_thought"] = llm_thought["text"]
         state["proposal"] = proposal
         state["llm_telemetry"] = llm_thought
         return state

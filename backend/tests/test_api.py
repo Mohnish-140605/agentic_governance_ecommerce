@@ -4,11 +4,14 @@ Integration tests for FastAPI endpoints, verifying agents, governance, SLA, and 
 
 import pytest
 import os
+from pathlib import Path
 from fastapi.testclient import TestClient
 
 os.environ["DATABASE_URL"] = "sqlite://"
 
+from backend.agents.buyer_agent import BuyerAgent
 from backend.main import app, db
+from backend.services.product_fetcher import product_fetcher
 from backend.sla.telemetry import SLAMonitor
 
 client = TestClient(app)
@@ -26,8 +29,8 @@ def test_merchant_data_does_not_start_with_demo_records():
     assert client.get("/api/listings").json() == []
     assert client.get("/api/orders").json() == []
 
-def test_agent_chat_auto_execute():
-    # Quiet study laptop under ₹30,000 -> Should Auto-Execute Lenovo IdeaPad
+def test_agent_chat_without_merchant_listing_returns_no_product_proposal(monkeypatch):
+    monkeypatch.setattr(db, "get_listings", lambda: [])
     response = client.post("/api/agents/chat", json={
         "query": "Find me a quiet study laptop under ₹30,000",
         "user_id": "usr_priya"
@@ -35,14 +38,22 @@ def test_agent_chat_auto_execute():
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "success"
-    gov = data["workflow_state"]["governance_result"]
-    assert gov["decision"] == "AUTO_EXECUTE"
+    assert data["workflow_state"]["proposal"] is None
+    assert data["workflow_state"]["governance_result"] is None
     assert client.get("/api/orders?user_id=usr_priya").json() == []
     assert "telemetry" in data
-    assert data["telemetry"]["gov_latency_ms"] <= 500.0  # SLA target
+    assert data["telemetry"]["gov_latency_ms"] == 0.0
 
-def test_agent_chat_approval_hold():
-    # Dell XPS 13 Plus -> Should be held for human approval
+def test_agent_chat_approval_hold(monkeypatch):
+    monkeypatch.setattr(db, "get_listings", lambda: [{
+        "id": "SKU-DELL-XPS",
+        "name": "Dell XPS 13 Plus",
+        "category": "Hardware",
+        "price": 120000,
+        "stock": 4,
+        "status": "Verified & Active",
+        "specs": "13-inch laptop"
+    }])
     response = client.post("/api/agents/chat", json={
         "query": "I want to order the Dell XPS 13 Plus for ₹1,20,000",
         "user_id": "usr_explicit_approval",
@@ -60,6 +71,36 @@ def test_agent_chat_approval_hold():
     else:
         assert orders == []
 
+def test_explicit_order_requires_an_in_stock_merchant_listing(monkeypatch):
+    monkeypatch.setattr(db, "get_listings", lambda: [])
+    response = client.post("/api/agents/chat", json={
+        "query": "Order an unlisted Aura product for ₹12,499",
+        "user_id": "usr_unlisted_order",
+        "explicit_order": True
+    })
+    assert response.status_code == 409
+    assert "No order was recorded" in response.json()["detail"]
+    assert client.get("/api/orders?user_id=usr_unlisted_order").json() == []
+
+def test_out_of_stock_merchant_products_are_not_recommended(monkeypatch):
+    monkeypatch.setattr(db, "get_listings", lambda: [{
+        "id": "SKU-AURA-OOS",
+        "name": "Aura Silent Mechanical Keyboard",
+        "merchant": "Aura Studio",
+        "category": "Hardware",
+        "price": 12499,
+        "stock": 0,
+        "status": "Verified & Active",
+        "specs": "Hot-swappable switches"
+    }])
+
+    def disable_external_search(*_args, **_kwargs):
+        raise RuntimeError("External search is disabled in this test.")
+
+    monkeypatch.setattr(product_fetcher.client, "get", disable_external_search)
+    results = product_fetcher.search_online_products("Aura Silent Mechanical Keyboard")
+    assert results == []
+
 def test_approval_does_not_report_success_for_unknown_order():
     response = client.post("/api/governance/approve", json={
         "proposal_id": "PROP-UNKNOWN",
@@ -70,6 +111,16 @@ def test_approval_does_not_report_success_for_unknown_order():
     assert response.status_code == 404
 
 def test_explicit_order_is_not_confirmed_when_persistence_fails(monkeypatch):
+    monkeypatch.setattr(db, "get_listings", lambda: [{
+        "id": "SKU-QUIET-LAPTOP",
+        "name": "Quiet Study Laptop",
+        "category": "Hardware",
+        "price": 28990,
+        "stock": 5,
+        "status": "Verified & Active",
+        "specs": "Quiet lightweight notebook"
+    }])
+
     def fail_create_order(**kwargs):
         raise RuntimeError("database unavailable")
 
@@ -161,6 +212,62 @@ def test_merchant_listings_endpoints():
     assert audit_res.status_code == 200
     assert any(log["action_type"] == "CREATE_LISTING" for log in audit_res.json()["logs"])
 
+def test_uploaded_catalog_is_repeatable_and_searchable_by_buyers(monkeypatch):
+    catalog_path = Path(__file__).resolve().parents[2] / "public" / "sample_merchant_catalog.pdf"
+    catalog_bytes = catalog_path.read_bytes()
+
+    def disable_external_search(*_args, **_kwargs):
+        raise RuntimeError("External search is disabled in this test.")
+
+    monkeypatch.setattr(product_fetcher.client, "get", disable_external_search)
+    for _ in range(2):
+        response = client.post(
+            "/api/merchant/upload-catalog",
+            files={"file": ("sample_merchant_catalog.pdf", catalog_bytes, "application/pdf")},
+            data={"vendor_id": "VEN-BLR-001", "merchant_name": "Aura Craft & Tech Studios"}
+        )
+        assert response.status_code == 200
+        assert response.json()["count"] == 6
+
+    uploaded_ids = {f"SKU-AURA-{number}" for number in range(801, 807)}
+    catalog = client.get("/api/listings").json()
+    merchant_listings = [
+        listing for listing in catalog
+        if listing["merchant"] == "Aura Craft & Tech Studios"
+    ]
+    assert {listing["id"] for listing in merchant_listings} == uploaded_ids
+    assert all(listing["stock"] > 0 for listing in merchant_listings)
+
+    buyer_results = client.get(
+        "/api/products/search",
+        params={"q": "Aura Pro Silent Mechanical Keyboard"}
+    ).json()["results"]
+    assert any(product["id"] == "SKU-AURA-801" for product in buyer_results)
+
+def test_buyer_agent_ranks_uploaded_products_by_product_terms(monkeypatch):
+    listings = [
+        {
+            "id": "SKU-KEYBOARD",
+            "name": "Aura Mechanical Keyboard",
+            "category": "Hardware",
+            "price": 12499,
+            "stock": 25,
+            "specs": "Hot-swappable switches"
+        },
+        {
+            "id": "SKU-LAPTOP",
+            "name": "Aura Quiet Study Laptop",
+            "category": "Hardware",
+            "price": 28990,
+            "stock": 10,
+            "specs": "Lightweight notebook"
+        }
+    ]
+    monkeypatch.setattr(db, "get_listings", lambda: listings)
+
+    proposal = BuyerAgent().search_and_propose("Recommend a hardware laptop")
+    assert proposal.product_id == "SKU-LAPTOP"
+
 def test_order_dispatch_endpoint():
     db.create_order(
         order_id="CRN-TEST-DISPATCH",
@@ -182,5 +289,87 @@ def test_order_dispatch_endpoint():
     data = dispatch_res.json()
     assert data["status"] == "DISPATCHED"
     assert data["order_id"] == "CRN-TEST-DISPATCH"
+
+
+def test_cart_persistence_endpoints():
+    uid = "test-cart-user"
+    client.delete(f"/api/cart/{uid}/clear")
+
+    add_res = client.post(f"/api/cart/{uid}/add", json={
+        "product_id": "SKU-TEST-1",
+        "product_name": "Test Ceramic Lamp",
+        "price": 2500.0,
+        "quantity": 2,
+        "merchant": "Studio Test"
+    })
+    assert add_res.status_code == 200
+    assert add_res.json()["status"] == "ADDED"
+
+    get_res = client.get(f"/api/cart/{uid}")
+    assert get_res.status_code == 200
+    cart = get_res.json()
+    assert cart["count"] == 1
+    assert cart["total"] == 5000.0
+
+    del_res = client.delete(f"/api/cart/{uid}/remove/SKU-TEST-1")
+    assert del_res.status_code == 200
+    assert client.get(f"/api/cart/{uid}").json()["count"] == 0
+
+
+def test_inventory_stock_and_price_update():
+    create_res = client.post("/api/listings", json={
+        "name": "Test Artisan Desk",
+        "merchant": "Studio Test",
+        "price": 12000.0,
+        "stock": 5,
+        "category": "Workspace"
+    })
+    assert create_res.status_code == 200
+    listing_id = create_res.json()["listing"]["id"]
+
+    stock_res = client.patch(f"/api/listings/{listing_id}/stock", json={"stock": 12})
+    assert stock_res.status_code == 200
+    assert stock_res.json()["new_stock"] == 12
+
+    price_res = client.patch(f"/api/listings/{listing_id}/price", json={"price": 13500.0})
+    assert price_res.status_code == 200
+    assert price_res.json()["new_price"] == 13500.0
+
+    detail_res = client.get(f"/api/products/{listing_id}/detail")
+    assert detail_res.status_code == 200
+    assert detail_res.json()["stock"] == 12
+    assert detail_res.json()["price"] == 13500.0
+
+
+def test_delivery_estimate_and_status_update():
+    est_res = client.get("/api/delivery/estimate", params={"product_id": "SKU-AURA-801", "locality": "Indiranagar, Bengaluru"})
+    assert est_res.status_code == 200
+    assert "estimated_delivery" in est_res.json()
+
+    db.create_order(
+        order_id="CRN-TEST-DELIV",
+        user_id="test-buyer",
+        product_id="test-product",
+        product_name="Test product",
+        specs="Test order",
+        price=100.0,
+        merchant="Test merchant",
+        status="dispatched",
+        destination="Indiranagar",
+        sha256="test-hash"
+    )
+    deliv_res = client.post("/api/delivery/update", json={"order_id": "CRN-TEST-DELIV", "status": "delivered"})
+    assert deliv_res.status_code == 200
+    assert deliv_res.json()["internal_status"] == "delivered"
+
+
+def test_vendor_revenue_dashboard():
+    rev_res = client.get("/api/vendor/VEN-BLR-001/revenue")
+    assert rev_res.status_code == 200
+    body = rev_res.json()
+    assert body["vendor_id"] == "VEN-BLR-001"
+    assert "summary" in body
+    assert "net_earnings_inr" in body["summary"]
+
 
 

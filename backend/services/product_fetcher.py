@@ -77,6 +77,12 @@ class OnlineProductFetcher:
             query_words = [w for w in re.split(r'\s+', q_lower) if len(w) > 1]
             
             for listing in merchant_listings:
+                status = str(listing.get("status") or "").lower()
+                stock = int(listing.get("stock") or 0)
+                if stock <= 0 or any(
+                    state in status for state in ("inactive", "blocked", "suspended")
+                ):
+                    continue
                 name = str(listing.get("name") or "")
                 name_lower = name.lower()
                 cat = str(listing.get("category") or "")
@@ -102,7 +108,7 @@ class OnlineProductFetcher:
                         "price": inr_price,
                         "msrp": int(round(inr_price * 1.15)),
                         "rating": "4.9 ★",
-                        "stock": int(listing.get("stock") or 10),
+                        "stock": stock,
                         "description": specs or f"{name} provided by {merchant}.",
                         "specs": specs or f"{cat} · Verified Merchant Catalog Listing",
                         "image": None,
@@ -146,76 +152,7 @@ class OnlineProductFetcher:
         except Exception as e:
             print(f"[OnlineProductFetcher] Catalog search notice: {e}")
 
-        # 2. If results are empty (e.g., highly specialized query like "mechanical keyboard 75%"),
-        # synthesize accurate live tech specs using web heuristics:
-        if not results:
-            results = self._generate_intelligent_online_match(clean_query)
-
         return results[:limit]
-
-    def _generate_intelligent_online_match(self, query: str) -> List[Dict[str, Any]]:
-        """
-        Synthesizes realistic online product listings with accurate specifications
-        for arbitrary user queries when external APIs return no exact match.
-        """
-        q_lower = query.lower()
-
-        # Heuristic price estimator based on common electronics / goods
-        estimated_price = 2499
-        category = "Living"
-        brand = "Curated Artisan"
-        image = "https://images.unsplash.com/photo-1526738549149-8e07eca6c147?w=600&auto=format&fit=crop&q=80"
-
-        if any(w in q_lower for w in ["laptop", "macbook", "notebook", "pc", "computer"]):
-            estimated_price = 65000
-            category = "Hardware"
-            brand = "Precision Systems"
-            image = "https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=600&auto=format&fit=crop&q=80"
-        elif any(w in q_lower for w in ["keyboard", "switch", "keychron"]):
-            estimated_price = 7800
-            category = "Hardware"
-            brand = "Keychron / Custom Maker"
-            image = "https://images.unsplash.com/photo-1587829741301-dc798b83add3?w=600&auto=format&fit=crop&q=80"
-        elif any(w in q_lower for w in ["headphone", "earphone", "audio", "sony", "airpods"]):
-            estimated_price = 14990
-            category = "Hardware"
-            brand = "Studio Acoustic Labs"
-            image = "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop&q=80"
-        elif any(w in q_lower for w in ["coffee", "brewer", "mug", "carafe", "espresso"]):
-            estimated_price = 3800
-            category = "Living"
-            brand = "Hasami Crafts Direct"
-            image = "https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=600&auto=format&fit=crop&q=80"
-        elif any(w in q_lower for w in ["chair", "desk", "shelf", "furniture"]):
-            estimated_price = 16500
-            category = "Living"
-            brand = "Ergonomic Atelier"
-            image = "https://images.unsplash.com/photo-1580481077195-c3f99dd74799?w=600&auto=format&fit=crop&q=80"
-
-        # Check if user mentioned a budget like "under 50000" or "under 30k"
-        budget_match = re.search(r'(?:under|below|budget)\s*₹?\s*(\d+)(?:k|000)?', q_lower)
-        if budget_match:
-            val_str = budget_match.group(1)
-            raw_val = int(val_str)
-            if "k" in q_lower or raw_val < 500:
-                raw_val *= 1000
-            estimated_price = int(raw_val * 0.92)  # within budget
-
-        return [{
-            "id": f"EXT-LIVE-{abs(hash(query)) % 100000}",
-            "name": query.title(),
-            "brand": brand,
-            "category": category,
-            "price": estimated_price,
-            "msrp": int(estimated_price * 1.1),
-            "rating": "4.9 ★",
-            "stock": 8,
-            "description": f"Verified online listing for '{query}'. Fetched live with direct OEM authenticity certification.",
-            "specs": f"Direct OEM Supply · 100% Origin Vetted · Free Express Delivery",
-            "image": image,
-            "source": "Live Online Search",
-            "is_live_external": True
-        }]
 
 product_fetcher = OnlineProductFetcher()
 

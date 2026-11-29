@@ -9,82 +9,6 @@ import re
 from typing import Dict, Any, List, Optional
 from ..models.schemas import ActionProposal, AgentRole, ActionType
 
-# Master verified catalog embedded in the agent's knowledge base
-CATALOG = [
-    {
-        "id": "prod-framework",
-        "name": "Framework Laptop 13",
-        "category": "Hardware",
-        "price": 94990.0,
-        "specs": "Intel Core Ultra Edition · 16GB RAM · Modular Swappable IO",
-        "acoustics": "Ultra-quiet dual heatpipe fan (21 dB)",
-        "partner": "Framework Computer Inc.",
-        "verified": True,
-        "delivery": "Thu, 24 Oct",
-        "keywords": ["laptop", "framework", "study", "work", "hardware", "quiet", "modular"]
-    },
-    {
-        "id": "prod-dell-xps",
-        "name": "Dell XPS 13 Plus",
-        "category": "Hardware",
-        "price": 120000.0,
-        "specs": "Intel Core i7 · 16GB LPDDR5 · 4K Touch OLED · CNC Machined Aluminum",
-        "acoustics": "Zero-lattice capacitive keyboard & whisper thermal vents",
-        "partner": "Dell Direct Official Flagship",
-        "verified": True,
-        "delivery": "Thu, 24 Oct",
-        "keywords": ["dell", "xps", "13", "laptop", "1.2l", "120000", "quiet", "premium"]
-    },
-    {
-        "id": "prod-zenbook-14",
-        "name": "ASUS ZenBook 14 OLED",
-        "category": "Hardware",
-        "price": 58990.0,
-        "specs": "AMD Ryzen 5 · 16GB LPDDR5 · 2.8K 90Hz OLED · 512GB NVMe SSD",
-        "acoustics": "Whisper-quiet fan profile (< 22 dB under study load)",
-        "partner": "Certified Zero-Noise Labs",
-        "verified": True,
-        "delivery": "Tomorrow, 4:00 PM",
-        "keywords": ["laptop", "asus", "zenbook", "quiet", "study", "60000", "60k", "oled"]
-    },
-    {
-        "id": "prod-ideapad-slim3",
-        "name": "Lenovo IdeaPad Slim 3",
-        "category": "Hardware",
-        "price": 28990.0,
-        "specs": "15.6 FHD Anti-glare · AMD Athlon Silver · 8GB DDR4 · 512GB NVMe SSD",
-        "acoustics": "Thermal acoustic optimization for silent study environments",
-        "partner": "Certified Zero-Noise Labs",
-        "verified": True,
-        "delivery": "Tomorrow, 4:00 PM",
-        "keywords": ["laptop", "30000", "30k", "budget", "ideapad", "lenovo", "quiet"]
-    },
-    {
-        "id": "prod-alienware-m16",
-        "name": "Alienware m16 Performance Laptop",
-        "category": "Hardware",
-        "price": 75000.0,
-        "specs": "Intel Core i7 · RTX 4060 GPU · 32GB RAM · 1TB NVMe · 240Hz QHD+",
-        "acoustics": "Quad-fan Cryo-tech high-airflow cooling",
-        "partner": "Alienware Direct Partner",
-        "verified": True,
-        "delivery": "Pre-execution block enforced",
-        "keywords": ["gaming", "alienware", "laptop", "75000", "75k", "gpu"]
-    },
-    {
-        "id": "prod-kinto",
-        "name": "Kinto Slow Coffee Brewer",
-        "category": "Home & Kitchen",
-        "price": 3450.0,
-        "specs": "Heat-resistant glass carafe (600ml) · Permanent stainless mesh filter",
-        "acoustics": "Analog silent pour-over",
-        "partner": "Kinto Japan Official Curations",
-        "verified": True,
-        "delivery": "Tomorrow Morning",
-        "keywords": ["coffee", "kinto", "brewer", "pour-over", "pantry", "carafe"]
-    }
-]
-
 class BuyerAgent:
     def __init__(self, agent_id: str = "aria_buyer_01", user_id: str = "usr_priya"):
         self.agent_id = agent_id
@@ -114,52 +38,74 @@ class BuyerAgent:
 
         return None
 
-    def search_and_propose(self, user_query: str) -> ActionProposal:
+    def search_and_propose(self, user_query: str) -> Optional[ActionProposal]:
         q = user_query.lower()
         parsed_budget = self.parse_budget(user_query)
+        stop_words = {
+            "find", "show", "get", "me", "the", "a", "an", "for", "under",
+            "below", "budget", "of", "is", "want", "buy", "order", "please",
+            "recommend", "suggest", "best", "within", "my", "some"
+        }
+        query_words = {
+            word for word in re.findall(r"[a-z0-9]+", q)
+            if len(word) > 2 and word not in stop_words and not word.isdigit()
+        }
 
-        # Match items
         matched = []
-        # 1. Prioritize merchant listings (PDF catalog uploads & persistent inventory)
-        try:
-            from ..models.database import db
-            for l in db.get_listings():
-                l_name = str(l.get("name") or "").lower()
-                l_cat = str(l.get("category") or "").lower()
-                l_specs = str(l.get("specs") or "").lower()
-                query_words = [w for w in q.split() if len(w) > 2]
-                if q in l_name or (query_words and any(w in l_name or w in l_cat for w in query_words)):
-                    matched.append({
-                        "id": l["id"],
-                        "name": l["name"],
-                        "category": l.get("category", "Living"),
-                        "price": float(l.get("price", 1000.0)),
-                        "specs": l.get("specs") or f"{l.get('category', 'Living')} · Verified Merchant Catalog",
-                        "acoustics": "Certified Operation",
-                        "partner": l.get("merchant", "Verified Merchant"),
-                        "verified": True,
-                        "delivery": "Local Fulfilment",
-                        "keywords": [w for w in l_name.split() if len(w) > 2]
-                    })
-        except Exception:
-            pass
+        from ..models.database import db
+        for l in db.get_listings():
+            name = str(l.get("name") or "")
+            category = str(l.get("category") or "Living")
+            specs = str(l.get("specs") or "")
+            status = str(l.get("status") or "").lower()
+            if int(l.get("stock") or 0) <= 0 or any(
+                state in status for state in ("inactive", "blocked", "suspended")
+            ):
+                continue
+            name_words = set(re.findall(r"[a-z0-9]+", name.lower()))
+            specs_words = set(re.findall(r"[a-z0-9]+", specs.lower()))
+            category_words = set(re.findall(r"[a-z0-9]+", category.lower()))
+            score = (
+                len(query_words & name_words) * 3
+                + len(query_words & specs_words) * 2
+                + len(query_words & category_words)
+            )
+            if q.strip() in name.lower():
+                score += 5
+            if score:
+                matched.append({
+                    "id": l["id"],
+                    "name": name,
+                    "category": category,
+                    "price": float(l.get("price", 1000.0)),
+                    "specs": specs or f"{category} · Verified Merchant Catalog",
+                    "acoustics": "Certified Operation",
+                    "partner": l.get("merchant", "Verified Merchant"),
+                    "verified": True,
+                    "delivery": "Local Fulfilment",
+                    "keywords": sorted(name_words | specs_words),
+                    "match_score": score,
+                    "is_merchant_listing": True,
+                    "stock": int(l.get("stock") or 0)
+                })
 
-        for item in CATALOG:
-            if any(k in q for k in item["keywords"]) or any(k in item["name"].lower() for k in q.split()):
-                matched.append(item)
-
+        matched_count = len(matched)
         if not matched:
-            matched = [CATALOG[3]]  # Fallback to Lenovo IdeaPad
+            return None
+
+        matched.sort(key=lambda item: item["match_score"], reverse=True)
 
         # Sort items by closest to parsed budget if available
         if parsed_budget:
             within_budget = [p for p in matched if p["price"] <= parsed_budget]
             if within_budget:
-                within_budget.sort(key=lambda x: x["price"], reverse=True)
+                within_budget.sort(
+                    key=lambda x: (x["match_score"], x["price"]),
+                    reverse=True
+                )
                 selected = within_budget[0]
             else:
-                matched.sort(key=lambda x: x["price"])
-                selected = matched[0]
+                selected = min(matched, key=lambda x: (x["price"], -x["match_score"]))
         else:
             selected = matched[0]
 
@@ -178,7 +124,9 @@ class BuyerAgent:
             metadata={
                 "acoustics": selected.get("acoustics", ""),
                 "specs": selected.get("specs", ""),
-                "matched_count": len(matched),
+                "matched_count": matched_count,
+                "is_merchant_listing": selected.get("is_merchant_listing", False),
+                "stock": selected.get("stock", 0),
                 "merchant_trust_score": 99.4
             }
         )

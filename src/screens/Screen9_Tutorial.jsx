@@ -42,31 +42,31 @@ export default function Screen9_HowAriaWorks({ onNavigateToScreen, currentLocati
       id: 'search',
       title: 'Search Naturally',
       subtitle: 'Just tell Aria what you need',
-      description: 'No complicated filters or endless scrolling. Simply type or speak what you\'re looking for, like "Find me a quiet laptop under ₹60,000".',
+      description: 'Type what you need. Aria searches available in-stock merchant listings and returns real matches; search results alone do not place an order.',
       icon: <Sparkles size={32} color="var(--forest-green)" />,
       action: null
     },
     {
       id: 'governance',
-      title: 'Aria Checks Your Rules',
-      subtitle: 'Your personal safeguards at work',
-      description: 'Before any purchase, Aria verifies the order against your spending limits, approval thresholds, and preferred merchants.',
+      title: 'Agents Hand Off to Shared Governance',
+      subtitle: 'One policy engine controls every order request',
+      description: 'The Buyer Agent matches your request to a catalog listing. The Merchant Agent checks its seller, price, and stock. Then the shared Governance Engine applies your rules and records an authorize, approval-required, or blocked decision.',
       icon: <ShieldCheck size={32} color="var(--forest-green)" />,
       action: null
     },
     {
       id: 'receipt',
-      title: 'Get Your Trust Receipt',
-      subtitle: 'Complete transparency',
-      description: 'Every order comes with a Trust Receipt showing exactly what was checked, the price, delivery details, and a cryptographic verification hash.',
+      title: 'See the Audit Record',
+      subtitle: 'Understand what governance decided',
+      description: 'Governance decisions include a reason and audit hash. This demo records order decisions, but does not connect to a payment provider or guarantee delivery.',
       icon: <FileCheck size={32} color="var(--forest-green)" />,
       action: null
     },
     {
       id: 'hold',
-      title: '15-Minute Safety Hold',
-      subtitle: 'Time to change your mind',
-      description: 'All orders have a 15-minute hold period. If you change your mind, you can cancel with one click before the order is processed.',
+      title: 'Approval When Rules Require It',
+      subtitle: 'You stay in control of held requests',
+      description: 'Depending on your rules, a request can be authorized, held for your approval, or blocked. Not every order has a timed hold; payment and fulfillment are not connected in this demo.',
       icon: <Clock size={32} color="var(--forest-green)" />,
       action: null
     },
@@ -74,7 +74,7 @@ export default function Screen9_HowAriaWorks({ onNavigateToScreen, currentLocati
       id: 'ready',
       title: 'You\'re All Set!',
       subtitle: 'Start shopping with confidence',
-      description: 'You now know how Cairn works. Start exploring products, set your spending rules, and let Aria handle the rest.',
+      description: 'Upload a merchant catalog, find an in-stock match with Aria, and explicitly review any purchase request. Shared governance decides whether it can be recorded.',
       icon: <CheckCircle size={32} color="var(--forest-green)" />,
       action: 'start_shopping'
     }
@@ -529,7 +529,7 @@ export default function Screen9_HowAriaWorks({ onNavigateToScreen, currentLocati
                 color: 'var(--forest-green)',
                 marginBottom: '8px'
               }}>
-                THE SIGNATURE ELEMENT
+                ILLUSTRATIVE EXAMPLE
               </div>
               <h3 style={{
                 fontFamily: 'var(--font-serif)',
@@ -538,7 +538,7 @@ export default function Screen9_HowAriaWorks({ onNavigateToScreen, currentLocati
                 color: 'var(--ink)',
                 marginBottom: '8px'
               }}>
-                Your Trust Receipt
+                Example Audit Receipt
               </h3>
               <p style={{
                 fontSize: '14px',
@@ -546,7 +546,7 @@ export default function Screen9_HowAriaWorks({ onNavigateToScreen, currentLocati
                 maxWidth: '500px',
                 margin: '0 auto'
               }}>
-                Every order comes with a detailed receipt showing all verification steps and a cryptographic hash.
+                This sample is for explanation only; it is not a real order or payment receipt.
               </p>
             </div>
 
@@ -556,7 +556,7 @@ export default function Screen9_HowAriaWorks({ onNavigateToScreen, currentLocati
               price={58990}
               status="placed"
               authorizedAt="Just now"
-              paymentChannel="Your Payment Method"
+              paymentChannel="Payments not connected in demo"
               destination={currentLocation?.name || 'Your Location'}
               sha256="4e89bb02a819c991a03f421...910a"
               onTrackOrder={() => onNavigateToScreen('orders')}

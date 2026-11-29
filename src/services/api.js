@@ -55,9 +55,17 @@ export async function checkBackendHealth() {
 }
 
 // ── Live Online Products Search ──────────────────────────────────────────
-export async function searchOnlineProducts(query, limit = 6) {
-  if (!query || !query.trim()) return [];
-  const data = await _fetch(`/api/products/search?q=${encodeURIComponent(query.trim())}&limit=${limit}`, {}, 4000);
+export async function searchOnlineProducts(query, limit = 6, filters = {}) {
+  if (!query && !filters.category) return [];
+  const params = new URLSearchParams();
+  if (query) params.set('q', query.trim());
+  params.set('limit', limit);
+  if (filters.category) params.set('category', filters.category);
+  if (filters.minPrice != null) params.set('min_price', filters.minPrice);
+  if (filters.maxPrice != null) params.set('max_price', filters.maxPrice);
+  if (filters.sort) params.set('sort', filters.sort);
+  if (filters.inStockOnly) params.set('in_stock_only', 'true');
+  const data = await _fetch(`/api/products/search?${params}`, {}, 4000);
   return data?.results || [];
 }
 
@@ -66,7 +74,7 @@ export async function sendAgentChat(query, userId = 'usr_priya', { explicitOrder
   return _fetch('/api/agents/chat', {
     method: 'POST',
     body: JSON.stringify({ query, user_id: userId, explicit_order: explicitOrder }),
-  }, 25000);
+  }, 30000, true);
 }
 
 // ── SLA & Audit ───────────────────────────────────────────────────────────
@@ -93,7 +101,7 @@ export async function sendHumanApproval(proposalId, token, decision = 'APPROVE',
       user_id: userId,
       decision,
     }),
-  }, 4000);
+  }, 4000, true);
 }
 
 // ── Policy Rules ──────────────────────────────────────────────────────────
@@ -284,5 +292,76 @@ export async function uploadMerchantCatalog(file, vendorId = '', merchantName = 
     clearTimeout(timer);
     throw err;
   }
+}
+
+// ── Product Detail ────────────────────────────────────────────────────────
+export async function fetchProductDetail(productId, { lat, lng, locality } = {}) {
+  const params = new URLSearchParams();
+  if (lat != null) params.set('lat', lat);
+  if (lng != null) params.set('lng', lng);
+  if (locality) params.set('locality', locality);
+  const qs = params.toString();
+  return _fetch(`/api/products/${encodeURIComponent(productId)}/detail${qs ? `?${qs}` : ''}`, {}, 5000);
+}
+
+// ── Delivery Estimate ─────────────────────────────────────────────────────
+export async function fetchDeliveryEstimate(productId, { lat, lng, locality } = {}) {
+  const params = new URLSearchParams({ product_id: productId });
+  if (lat != null) params.set('lat', lat);
+  if (lng != null) params.set('lng', lng);
+  if (locality) params.set('locality', locality);
+  return _fetch(`/api/delivery/estimate?${params}`, {}, 4000);
+}
+
+// ── Delivery Status Update (simulated carrier webhook) ───────────────────
+export async function updateDeliveryStatus(orderId, status, { carrierName, trackingRef } = {}) {
+  return _fetch('/api/delivery/update', {
+    method: 'POST',
+    body: JSON.stringify({ order_id: orderId, status, carrier_name: carrierName, tracking_ref: trackingRef }),
+  }, 4000, true);
+}
+
+// ── Inventory & Price Management ──────────────────────────────────────────
+export async function updateListingStock(listingId, stock) {
+  return _fetch(`/api/listings/${encodeURIComponent(listingId)}/stock`, {
+    method: 'PATCH',
+    body: JSON.stringify({ stock }),
+  }, 4000, true);
+}
+
+export async function updateListingPrice(listingId, price, merchantName = '') {
+  return _fetch(`/api/listings/${encodeURIComponent(listingId)}/price`, {
+    method: 'PATCH',
+    body: JSON.stringify({ price, merchant_name: merchantName }),
+  }, 5000, true);
+}
+
+// ── Cart (persistent) ─────────────────────────────────────────────────────
+export async function fetchCart(userId) {
+  return _fetch(`/api/cart/${encodeURIComponent(userId)}`, {}, 2000);
+}
+
+export async function addToCart(userId, item) {
+  return _fetch(`/api/cart/${encodeURIComponent(userId)}/add`, {
+    method: 'POST',
+    body: JSON.stringify(item),
+  }, 3000, true);
+}
+
+export async function removeFromCart(userId, productId) {
+  return _fetch(`/api/cart/${encodeURIComponent(userId)}/remove/${encodeURIComponent(productId)}`, {
+    method: 'DELETE',
+  }, 3000, true);
+}
+
+export async function clearCart(userId) {
+  return _fetch(`/api/cart/${encodeURIComponent(userId)}/clear`, {
+    method: 'DELETE',
+  }, 3000);
+}
+
+// ── Vendor Revenue Dashboard ───────────────────────────────────────────────
+export async function fetchVendorRevenue(vendorId) {
+  return _fetch(`/api/vendor/${encodeURIComponent(vendorId)}/revenue`, {}, 3000);
 }
 

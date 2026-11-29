@@ -3,9 +3,6 @@ import {
   Mic,
   ArrowRight,
   Sparkles,
-  ShieldCheck,
-  CheckCircle2,
-  MapPin,
   SlidersHorizontal,
   Truck,
   Lock,
@@ -22,11 +19,11 @@ import {
 } from 'lucide-react';
 import { Button } from '../components/ui';
 import TrustReceipt from '../components/TrustReceipt';
-import VendorOffersPanel from '../components/VendorOffersPanel';
 import AriaCopilotLogo from '../components/AriaCopilotLogo';
 import VoiceModal from '../components/VoiceModal';
+import ProductDetailModal from '../components/ProductDetailModal';
 import { formatFirstName } from '../data/navigation';
-import { sendAgentChat } from '../services/api';
+import { fetchListings, sendAgentChat } from '../services/api';
 
 let homeMsgCounter = 600;
 
@@ -243,15 +240,16 @@ const MASTER_CATALOG = [
 ];
 
 export default function Screen1_Home({
+  initiallyOpen = false,
   onAskAria: _onAskAria,
   onNavigateToScreen,
-  onQuickOrder,
+  onQuickOrder: _onQuickOrder,
   onShowToast,
   currentUser,
   currentLocation,
   rules,
   setRules: _setRules,
-  orders = [],
+  orders: _orders = [],
   onApproveOrder,
   onRejectOrder,
   onAddOrder,
@@ -260,37 +258,62 @@ export default function Screen1_Home({
   setChatPrompt
 }) {
   const [promptInput, setPromptInput] = useState('');
+  const [merchantProducts, setMerchantProducts] = useState([]);
+  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [sortOrder, setSortOrder] = useState('relevance');
   const userName = formatFirstName(currentUser?.name, 'Mohnish');
+
+  useEffect(() => {
+    let active = true;
+    fetchListings().then((listings) => {
+      if (!active || !Array.isArray(listings)) return;
+      setMerchantProducts(listings
+        .filter((listing) => Number(listing.stock) > 0 && !/inactive|blocked/i.test(listing.status || ''))
+        .map((listing) => {
+          const name = String(listing.name || 'Merchant product');
+          const specs = String(listing.specs || '');
+          const category = String(listing.category || 'Living');
+          return {
+            ...listing,
+            name,
+            category,
+            price: Number(listing.price) || 0,
+            stock: Number(listing.stock) || 0,
+            specs: specs || `${category} · Verified merchant listing`,
+            acoustics: 'Verified merchant catalog listing',
+            partner: listing.merchant || 'Verified Merchant',
+            verified: true,
+            rating: 'Verified',
+            batch: 'MERCHANT CATALOG',
+            delivery: 'Merchant fulfillment',
+            image: '/assets/hero_shopper.jpg',
+            keywords: `${name} ${category} ${specs}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean),
+            rationale: 'Recommended from an in-stock product in the merchant-uploaded catalog.'
+          };
+        }));
+    }).catch((error) => {
+      console.error('[Buyer recommendations] Failed to load merchant catalog:', error);
+    });
+    return () => { active = false; };
+  }, []);
 
   // Voice Search & Amazon Department Browse State
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
-  const [activeCategorySlug, setActiveCategorySlug] = useState(null);
 
   // ── Integrated Aria Activity & Conversation State ───────────────────────────
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(initiallyOpen);
   const [messages, setMessages] = useState([]);
-  const [lastActiveProduct, setLastActiveProduct] = useState(null);
 
   // ── 5-Stage Agent Execution Pipeline State ──────────────────────────────────
   const [agentExecuting, setAgentExecuting] = useState(false);
   const [agentStep, setAgentStep] = useState(0); // 0 to 4
   const [agentActionData, setAgentActionData] = useState(null);
-  const [comparedProducts, setComparedProducts] = useState(null);
   const [showComparisonMatrix, setShowComparisonMatrix] = useState(false);
 
   const chatSectionRef = useRef(null);
   const monthlyCap = rules?.monthlyCap || 50000;
   const approvalThreshold = rules?.approvalThreshold || 100000;
-
-  // Example prompts directly aligned with user expectations and Section 12 test scenarios
-  const quickPrompts = [
-    { label: 'Quiet laptop under ₹60k', prompt: "Find me a quiet study laptop under ₹60,000", tone: 'neutral' },
-    { label: 'Linen for the guest room', prompt: "Linen sheets for guest room", tone: 'neutral' },
-    { label: 'Restock coffee beans', prompt: "Restock roasted coffee beans", tone: 'neutral' },
-    { label: '₹30k laptop · Auto-execute', prompt: "Find me a quiet study laptop under ₹30,000", tone: 'go' },
-    { label: 'Dell XPS ₹1.2L · Needs OK', prompt: "I want to order the Dell XPS 13 Plus for ₹1,20,000", tone: 'hold' },
-    { label: 'Gaming laptop ₹75k · Block', prompt: "Could you buy the Gaming Laptop for ₹75,000?", tone: 'stop' }
-  ];
 
   const followUpChips = [
     "Compare acoustics & thermal ratings",
@@ -305,75 +328,9 @@ export default function Screen1_Home({
     setChatOpen(true);
     setAgentExecuting(true);
     setAgentStep(0);
-    setComparedProducts(null);
     setShowComparisonMatrix(false);
 
     const lower = queryText.toLowerCase();
-
-    // Check if user query is a conversational inquiry / explainability question
-    const isConversational =
-      lower.includes('why is this') ||
-      lower.includes('why best choice') ||
-      lower.includes('why this') ||
-      lower.includes('why did you') ||
-      lower.includes('why choose') ||
-      lower.includes('how come') ||
-      lower.includes('how does it compare') ||
-      lower.includes('what makes') ||
-      lower.includes('what are the specs') ||
-      lower.includes('tell me more') ||
-      lower.includes('is it good') ||
-      lower.includes('is this good') ||
-      lower.includes('what about the warranty') ||
-      lower.includes('who is the seller') ||
-      lower.includes('explain');
-
-    if (isConversational) {
-      const activeProd = lastActiveProduct || (agentActionData?.primaryItem) || MASTER_CATALOG[0];
-      const conversationalExplanation = `Here is why ${activeProd.name} (₹${activeProd.price.toLocaleString('en-IN')}) is recommended as your best choice:
-
-1. 🛡️ Budget & Governance Fit: At ₹${activeProd.price.toLocaleString('en-IN')}, it sits comfortably within your spending allowance and monthly ceiling of ₹${monthlyCap.toLocaleString('en-IN')}.
-2. 🎧 Acoustics & Thermals: ${activeProd.acoustics || 'Engineered with silent acoustic damping (<22 dB) for library and study sessions.'}
-3. 🏷️ Verified Direct Merchant: Sourced from official authorized seller "${activeProd.partner}" with zero counterfeit risk and manufacturer warranty.
-4. 🔒 Pre-Execution Safety: Protected by Cairn's autonomous escrow governance—zero funds move without your approval, with a 15-minute peace-of-mind hold upon authorization.`;
-
-      const orderId = `CRN-${Math.floor(10000 + Math.random() * 90000)}`;
-      const executionPackage = {
-        query: queryText,
-        isExplicitBuy: false,
-        parsedBudget: activeProd.price,
-        matchedProducts: [activeProd],
-        primaryItem: activeProd,
-        decision: 'AUTO_EXECUTE',
-        reasonCode: 'GOV-EXPL-01',
-        reasonText: 'Conversational explainability inquiry answered. Complies with active governance policies.',
-        ariaMessage: conversationalExplanation,
-        orderId,
-        receiptData: null
-      };
-
-      setAgentActionData(executionPackage);
-
-      setTimeout(() => {
-        setAgentExecuting(false);
-        const ariaMsg = {
-          id: ++homeMsgCounter,
-          sender: 'aria',
-          name: 'Aria',
-          time: 'Just now',
-          text: conversationalExplanation,
-          governance: {
-            decision: 'AUTO_EXECUTE',
-            reasonCode: 'GOV-EXPL-01',
-            reasonText: 'Explainability & Policy Verification',
-            orderId
-          }
-        };
-        setMessages((prev) => [...prev, ariaMsg]);
-      }, 450);
-
-      return;
-    }
 
     // 1. STAGE 1: UNDERSTAND USER REQUEST (Intent, Target constraints, Preferences)
     const isExplicitBuy = !!directOrderTarget ||
@@ -411,12 +368,16 @@ export default function Screen1_Home({
     const isBedding = lower.includes('linen') || lower.includes('sheet') || lower.includes('bed') || lower.includes('tekla');
     const isTableware = lower.includes('mug') || lower.includes('shelf') || lower.includes('clock');
 
-    // Filter candidate products from master catalog
+    // Combine curated suggestions with products published by merchants.
+    const catalog = [...merchantProducts, ...MASTER_CATALOG];
     let matchedProducts = [];
     if (directOrderTarget) {
       matchedProducts = [directOrderTarget];
     } else if (isLaptop) {
-      matchedProducts = MASTER_CATALOG.filter((p) => p.category === 'Hardware');
+      matchedProducts = catalog.filter((p) =>
+        p.category === 'Hardware' &&
+        /\b(laptop|notebook|macbook|thinkpad|framework|ideapad|zenbook|computer|pc)\b/i.test(`${p.name} ${p.specs}`)
+      );
       if (parsedBudget) {
         // Find matching within budget, sorted by closest to budget descending
         const withinBudget = matchedProducts.filter((p) => p.price <= parsedBudget).sort((a, b) => b.price - a.price);
@@ -428,46 +389,32 @@ export default function Screen1_Home({
         }
       }
     } else if (isCoffee) {
-      matchedProducts = MASTER_CATALOG.filter((p) => p.category === 'Home & Kitchen' || p.category === 'Pantry');
+      matchedProducts = catalog.filter((p) =>
+        /coffee|bean|brewer|tea|carafe|kitchen|pantry/i.test(`${p.name} ${p.category} ${p.specs}`)
+      );
     } else if (isBedding) {
-      matchedProducts = MASTER_CATALOG.filter((p) => p.category === 'Living');
+      matchedProducts = catalog.filter((p) =>
+        /linen|sheet|bedding|bed|living/i.test(`${p.name} ${p.category} ${p.specs}`)
+      );
     } else if (isTableware) {
-      matchedProducts = MASTER_CATALOG.filter((p) => p.keywords.some((k) => lower.includes(k)));
+      matchedProducts = catalog.filter((p) => p.keywords.some((k) => lower.includes(k)));
     } else {
-      // General keyword search
-      matchedProducts = MASTER_CATALOG.filter((p) => {
+      matchedProducts = catalog.filter((p) => {
         return p.keywords.some((k) => lower.includes(k)) ||
           p.name.toLowerCase().includes(lower) ||
           p.category.toLowerCase().includes(lower);
       });
     }
 
-    // Dynamic Live Match: If user searched for an item outside the static catalog
-    // (e.g. "AirPods Max", "smart watch", "keychron keyboard", "running shoes"),
-    // create the primary live match immediately so Aria's message and the card reflect the EXACT product!
-    if (matchedProducts.length === 0 || (!isLaptop && !isCoffee && !isBedding && !isTableware && !directOrderTarget)) {
-      const liveEstimatedPrice = parsedBudget ? Math.round(parsedBudget * 0.95) : 34990;
-      const liveItem = {
-        id: `EXT-LIVE-${Math.floor(1000 + Math.random() * 9000)}`,
-        name: queryText.replace(/^(find|buy|order|search|look for|get me)\s+/i, '').replace(/under.*$/i, '').trim() || queryText,
-        category: 'Online Good',
-        price: liveEstimatedPrice,
-        specs: `Verified Online Listing · Official Brand Partner · Direct Procurement`,
-        acoustics: 'Verified Direct OEM Supplier',
-        partner: 'Official Flagship Store',
-        verified: true,
-        rating: '4.8 ★',
-        batch: 'LIVE WEB SEARCH',
-        delivery: 'Tomorrow, Express Hub',
-        image: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop&q=80',
-        keywords: [queryText.toLowerCase()],
-        rationale: `Live online match fetched for "${queryText}". Pre-audited against your spending rules.`
-      };
-      matchedProducts = [liveItem, ...matchedProducts];
-    }
-
     // Primary product under governance
-    const primaryItem = matchedProducts[0];
+    const primaryItem = matchedProducts[0] || {
+      id: '',
+      name: queryText,
+      category: 'Product',
+      price: 0,
+      specs: '',
+      partner: ''
+    };
     const itemPrice = primaryItem.price;
 
     // Evaluate Pre-Execution Governance (4 checks)
@@ -505,14 +452,12 @@ export default function Screen1_Home({
     }
 
     const orderId = `CRN-${Math.floor(10000 + Math.random() * 90000)}`;
-    setLastActiveProduct(primaryItem);
-
     const executionPackage = {
       query: queryText,
       isExplicitBuy,
       backendConfirmed: false,
       parsedBudget: parsedBudget || primaryItem.price,
-      matchedProducts,
+      matchedProducts: [],
       primaryItem,
       decision,
       reasonCode,
@@ -549,9 +494,14 @@ export default function Screen1_Home({
           ...executionPackage.primaryItem,
           id: proposal.product_id || executionPackage.primaryItem.id,
           name: proposal.product_name || executionPackage.primaryItem.name,
+          category: proposal.category || executionPackage.primaryItem.category,
           price: Number(proposal.requested_price),
           specs: proposal.metadata?.specs || executionPackage.primaryItem.specs,
-          partner: proposal.merchant_id || executionPackage.primaryItem.partner
+          partner: proposal.merchant_id || executionPackage.primaryItem.partner,
+          stock: Number(proposal.metadata?.stock) || 0,
+          isMerchantProduct: Boolean(proposal.metadata?.is_merchant_listing),
+          source: 'Merchant Catalog',
+          image: null
         };
         executionPackage.governedProductId = serverProduct.id;
         executionPackage.orderId = serverOrderId;
@@ -561,6 +511,7 @@ export default function Screen1_Home({
         executionPackage.reasonText = governance.reason_text;
         if (isExplicitBuy) {
           executionPackage.primaryItem = serverProduct;
+          executionPackage.matchedProducts = [serverProduct];
           executionPackage.receiptData = governance.decision === 'BLOCK' ? null : {
             id: serverOrderId,
             item: serverProduct.name,
@@ -576,56 +527,28 @@ export default function Screen1_Home({
           id: lp.id,
           name: lp.name,
           category: lp.category || 'Online Good',
-          price: lp.price,
+          price: Number(lp.price) || 0,
           specs: lp.specs || lp.description || 'Verified Online Product',
-          acoustics: 'Verified Direct OEM Supplier',
-          partner: lp.brand || 'Direct Online Merchant',
+          acoustics: lp.is_merchant_product ? 'From the merchant-uploaded catalog' : '',
+          partner: lp.brand || lp.merchant || 'Seller details unavailable',
           verified: true,
           rating: lp.rating || '4.8 ★',
-          batch: 'LIVE WEB SEARCH',
-          delivery: 'Direct Merchant Fulfillment',
+          stock: Number(lp.stock) || 0,
+          source: lp.source || 'Catalog search',
+          isMerchantProduct: Boolean(lp.is_merchant_product),
+          batch: lp.is_merchant_product ? 'MERCHANT CATALOG' : 'CATALOG SEARCH',
+          delivery: lp.is_merchant_product ? 'Merchant fulfillment' : 'Confirm seller details',
           image: lp.image || '/assets/framework_laptop.jpg',
           keywords: [lp.name.toLowerCase()],
-          rationale: `Live online match fetched for "${queryText}". Pre-audited against your spending cap.`
+          rationale: lp.is_merchant_product
+            ? 'Published by a merchant and matched from the shared catalog.'
+            : 'Suggested from catalog search. Confirm seller and stock before ordering.'
         }));
         executionPackage.primaryItem = formattedLive[0];
         executionPackage.matchedProducts = formattedLive;
-
-        setAgentActionData(prev => {
-          if (!prev) return prev;
-          const topItem = formattedLive[0];
-          return {
-            ...prev,
-            primaryItem: topItem,
-            matchedProducts: formattedLive
-          };
-        });
-
-        // Also update Aria's message so the product title spoken by Aria matches the fetched product!
-        setMessages(prev => {
-          return prev.map(m => {
-            if (m.sender === 'aria' && m.id === ariaMsgId) {
-              const topItem = formattedLive[0];
-              const updatedText = topItem.price > monthlyCap
-                ? `The ${topItem.name} is priced at ₹${topItem.price.toLocaleString('en-IN')}, which exceeds your monthly ceiling of ₹${monthlyCap.toLocaleString('en-IN')}. The Pre-Execution Governance Engine has halted this transaction safely before debiting any funds.`
-                : topItem.price > approvalThreshold
-                  ? `The ${topItem.name} (₹${topItem.price.toLocaleString('en-IN')}) is available, but exceeds your automatic threshold of ₹${approvalThreshold.toLocaleString('en-IN')}. In accordance with your governance rules, this order is held for 15 minutes awaiting your explicit approval.`
-                  : `I found ${topItem.name} online at ₹${topItem.price.toLocaleString('en-IN')}, verified authentic and compliant with your rules.`;
-              return {
-                ...m,
-                text: updatedText,
-                governance: {
-                  ...m.governance,
-                  decision: topItem.price > monthlyCap ? 'BLOCK' : topItem.price > approvalThreshold ? 'HUMAN_APPROVAL' : 'AUTO_EXECUTE',
-                  reasonText: topItem.price > monthlyCap
-                    ? `Policy Violation: Item amount (₹${topItem.price.toLocaleString('en-IN')}) exceeds self-imposed monthly ceiling (₹${monthlyCap.toLocaleString('en-IN')}) by ₹${(topItem.price - monthlyCap).toLocaleString('en-IN')}. Pre-execution block enforced.`
-                    : `Verified online listing compliant with spending rules.`
-                }
-              };
-            }
-            return m;
-          });
-        });
+      } else if (!isExplicitBuy) {
+        executionPackage.primaryItem = null;
+        executionPackage.matchedProducts = [];
       }
     }).catch((error) => {
       console.error('Unable to verify the shopping request with the backend:', error);
@@ -674,9 +597,10 @@ export default function Screen1_Home({
         && Boolean(serverProposal?.proposal_id)
         && Boolean(serverGovernance)
         && ['AUTO_EXECUTE', 'HUMAN_APPROVAL', 'BLOCK'].includes(serverGovernance.decision);
-      const finalDecision = backendConfirmed
-        ? isExplicitBuy ? serverGovernance.decision : 'SEARCH_ONLY'
-        : 'UNCONFIRMED';
+      const requestSucceeded = serverData?.status === 'success';
+      const finalDecision = isExplicitBuy
+        ? backendConfirmed ? serverGovernance.decision : 'UNCONFIRMED'
+        : requestSucceeded ? 'SEARCH_ONLY' : 'UNCONFIRMED';
       const finalOrderId = backendConfirmed
         ? `CRN-${String(serverProposal.proposal_id).slice(-5)}`
         : orderId;
@@ -685,14 +609,19 @@ export default function Screen1_Home({
         : primaryItem;
       let finalReason = backendConfirmed && isExplicitBuy
         ? serverGovernance.reason_text || reasonText
-        : 'The governance service did not confirm a purchase decision.';
-      let finalMessage = backendConfirmed
-        ? ariaMessage
-        : 'I could not confirm availability or governance with the service. These are demo catalog suggestions; no order was placed.';
+        : requestSucceeded && !isExplicitBuy
+          ? 'Search only. No purchase authorization was requested and no order was placed.'
+          : 'The governance service did not confirm a purchase decision.';
+      let finalMessage = requestSucceeded && !isExplicitBuy
+        ? ''
+        : backendConfirmed
+          ? ariaMessage
+          : 'Aria could not reach the agent and governance services. No recommendations were confirmed and no order was placed. Please try again.';
 
       if (isExplicitBuy && !backendConfirmed) {
         finalReason = 'The governance service did not confirm this order. No order was recorded.';
         finalMessage = 'I could not confirm this order with the governance service. No order has been recorded. Please try again when the service is available.';
+        executionPackage.matchedProducts = [];
         onShowToast?.('No order was recorded because governance did not confirm the request.');
       } else if (isExplicitBuy && finalDecision === 'BLOCK') {
         finalMessage = serverGovernance.reason_text || 'Governance blocked this order. No order was recorded.';
@@ -701,17 +630,23 @@ export default function Screen1_Home({
         finalMessage = `Order #${finalOrderId} is on hold and needs your approval before it can proceed.`;
       } else if (isExplicitBuy && finalDecision === 'AUTO_EXECUTE') {
         finalMessage = `Governance recorded order #${finalOrderId} for ${finalItem.name}. Payment and fulfillment are not connected in this demo.`;
-      } else if (!isExplicitBuy && backendConfirmed) {
+      } else if (!isExplicitBuy && requestSucceeded) {
         finalReason = 'Search only. No purchase authorization was requested and no order was placed.';
-        finalMessage = 'Here are some suggestions for your request. No order was placed. Ask me to order a specific option if you want a purchase governance check.';
+        if (executionPackage.matchedProducts.length > 0) {
+          finalMessage = `I found ${executionPackage.matchedProducts.length} option${executionPackage.matchedProducts.length === 1 ? '' : 's'} from the shared catalog. Choose one and ask Aria to order it; the agent team will verify the seller and apply shared governance before recording anything.`;
+        } else {
+          finalMessage = 'I could not find a matching product in the available catalogs. Try another product name or adjust your search. No order was placed.';
+        }
+      } else if (!requestSucceeded) {
+        executionPackage.matchedProducts = [];
       }
 
       executionPackage.orderId = finalOrderId;
       executionPackage.decision = finalDecision;
       executionPackage.backendConfirmed = backendConfirmed;
-      executionPackage.reasonCode = backendConfirmed
+      executionPackage.reasonCode = backendConfirmed && isExplicitBuy
         ? serverGovernance.reason_code || reasonCode
-        : reasonCode;
+        : isExplicitBuy ? reasonCode : 'SEARCH-ONLY';
       executionPackage.reasonText = finalReason;
       executionPackage.ariaMessage = finalMessage;
       if (!backendConfirmed || finalDecision === 'BLOCK') {
@@ -811,7 +746,7 @@ export default function Screen1_Home({
       clearTimeout(t4);
       clearTimeout(t5);
     };
-  }, [userName, approvalThreshold, monthlyCap, currentLocation, currentUser?.id, onAddOrder, onBlockedItemDetected, onShowToast]);
+  }, [userName, approvalThreshold, monthlyCap, currentLocation, currentUser?.id, onAddOrder, onBlockedItemDetected, onShowToast, merchantProducts]);
 
   // Synchronize when external prompt is provided
   useEffect(() => {
@@ -914,7 +849,7 @@ export default function Screen1_Home({
             margin: '0 auto 36px auto',
             lineHeight: 1.6
           }}>
-            Governed shopping with Aria. Propose products, enforce spending policies, and verify every rupee before money moves.
+            Find a product in one chat. Before an order is recorded, Aria checks it with the merchant agent and the shared governance engine.
           </p>
 
           {/* Copilot-Style Central Message Input Pill */}
@@ -1012,11 +947,11 @@ export default function Screen1_Home({
             maxWidth: '700px'
           }}>
             {[
-              { label: '💻 Laptop under 20k', prompt: 'i want laptop under 20k' },
-              { label: '🎧 Quiet laptop under ₹60k', prompt: 'Find me a quiet study laptop under ₹60,000' },
-              { label: '🛏️ Linen sheets for guest room', prompt: 'Linen sheets for guest room' },
-              { label: '☕ Restock coffee beans', prompt: 'Restock roasted coffee beans' },
-              { label: '⚡ Under ₹999 deals', prompt: 'curated items under 999 kitchen home' }
+              { label: 'Find the silent keyboard', prompt: 'Find Aura Pro Silent Mechanical Keyboard' },
+              { label: 'Compare the 4K monitor', prompt: 'Compare Aura Studio Monitor 4K Ultra-Wide' },
+              { label: 'Find ANC headphones', prompt: 'Find Aura Acoustic ANC Wireless Headphones' },
+              { label: 'Find the linen armchair', prompt: 'Find Aura Ergonomic Linen Task Armchair' },
+              { label: 'Find organic cotton apparel', prompt: 'Find Aura Heavyweight Organic Cotton Overshirt' }
             ].map((chip) => (
               <button
                 key={chip.label}
@@ -1052,6 +987,154 @@ export default function Screen1_Home({
               </button>
             ))}
           </div>
+
+          {merchantProducts.length > 0 && (() => {
+            const categories = ['All', ...Array.from(new Set(merchantProducts.map((p) => p.category).filter(Boolean)))];
+            let filtered = selectedCategory === 'All'
+              ? [...merchantProducts]
+              : merchantProducts.filter((p) => p.category === selectedCategory);
+            if (sortOrder === 'price_asc') filtered.sort((a, b) => a.price - b.price);
+            else if (sortOrder === 'price_desc') filtered.sort((a, b) => b.price - a.price);
+
+            return (
+              <div style={{ width: '100%', maxWidth: '860px', marginTop: '34px', textAlign: 'left' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
+                  <div>
+                    <h2 style={{ margin: '0 0 4px', fontFamily: 'var(--font-serif)', fontSize: '21px', color: 'var(--ink)' }}>
+                      Recommended from merchant catalogs
+                    </h2>
+                    <p style={{ margin: 0, fontSize: '13px', color: 'var(--ink-muted)' }}>
+                      In-stock products published by verified merchants · Click any item for specs & delivery estimate
+                    </p>
+                  </div>
+                  <select
+                    value={sortOrder}
+                    onChange={(e) => setSortOrder(e.target.value)}
+                    aria-label="Sort products"
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '999px',
+                      border: '1px solid var(--border-cream)',
+                      backgroundColor: '#FFFFFF',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      color: 'var(--ink)',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <option value="relevance">Sort: Featured</option>
+                    <option value="price_asc">Price: Low to High</option>
+                    <option value="price_desc">Price: High to Low</option>
+                  </select>
+                </div>
+
+                {/* Category Filter Chips */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
+                  {categories.map((cat) => {
+                    const active = selectedCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat)}
+                        style={{
+                          padding: '5px 14px',
+                          borderRadius: '999px',
+                          border: `1px solid ${active ? 'var(--forest-green)' : 'var(--border-cream)'}`,
+                          backgroundColor: active ? 'var(--forest-green)' : '#FFFFFF',
+                          color: active ? '#FFFFFF' : 'var(--ink-secondary)',
+                          fontSize: '12px',
+                          fontWeight: active ? 600 : 500,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '12px' }}>
+                  {filtered.slice(0, 6).map((product) => (
+                    <div
+                      key={product.id}
+                      onClick={() => setSelectedProduct(product)}
+                      style={{
+                        background: '#FFFFFF',
+                        border: '1px solid var(--border-cream)',
+                        borderRadius: '14px',
+                        padding: '15px',
+                        boxShadow: 'var(--shadow-warm-sm)',
+                        cursor: 'pointer',
+                        transition: 'transform 0.15s ease, border-color 0.15s ease'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', marginBottom: '8px' }}>
+                        <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--forest-green)', textTransform: 'uppercase' }}>
+                          {product.category}
+                        </span>
+                        <span style={{ fontSize: '10px', color: 'var(--ink-muted)' }}>
+                          {product.stock} in stock
+                        </span>
+                      </div>
+                      <h3 style={{ margin: '0 0 7px', fontSize: '15px', color: 'var(--ink)', lineHeight: 1.35 }}>
+                        {product.name}
+                      </h3>
+                      <p style={{ margin: '0 0 10px', fontSize: '12px', color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
+                        {product.specs}
+                      </p>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                        <strong style={{ color: 'var(--forest-green)' }}>₹{product.price.toLocaleString('en-IN')}</strong>
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedProduct(product);
+                            }}
+                            style={{
+                              border: '1px solid var(--forest-green-border)',
+                              borderRadius: '999px',
+                              padding: '7px 10px',
+                              background: 'var(--forest-green-light)',
+                              color: 'var(--forest-green)',
+                              fontSize: '11px',
+                              fontWeight: 650,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Details
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              runAgentWorkflow(`Find ${product.name}`);
+                            }}
+                            style={{
+                              border: 0,
+                              borderRadius: '999px',
+                              padding: '7px 11px',
+                              background: 'var(--forest-green)',
+                              color: '#FFFFFF',
+                              fontSize: '11px',
+                              fontWeight: 650,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Ask Aria
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ marginTop: '7px', fontSize: '11px', color: 'var(--ink-muted)' }}>
+                        Sold by {product.partner}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </section>
       )}
 
@@ -1093,7 +1176,7 @@ export default function Screen1_Home({
                   boxShadow: '0 0 8px #10B981'
                 }} />
                 <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--forest-green)', letterSpacing: '0.02em' }}>
-                  PRE-EXECUTION GOVERNANCE ENGINE
+                  ARIA SHOPPING ASSISTANT
                 </span>
                 <span style={{
                   backgroundColor: '#FFFFFF',
@@ -1104,7 +1187,7 @@ export default function Screen1_Home({
                   fontSize: '11px',
                   fontWeight: 600
                 }}>
-                  Controlled Autonomy
+                  Shared governance on every order
                 </span>
               </div>
 
@@ -1170,6 +1253,18 @@ export default function Screen1_Home({
               </div>
             </div>
 
+            <div style={{
+              padding: '12px 24px',
+              background: '#FFFFFF',
+              borderBottom: '1px solid var(--border-cream-subtle)',
+              fontSize: '12px',
+              lineHeight: 1.55,
+              color: 'var(--ink-secondary)'
+            }}>
+              <strong style={{ color: 'var(--forest-green)' }}>One shared governance flow:</strong>{' '}
+              Aria understands your request → buyer and merchant agents check product, seller, price, and stock → the same Governance Engine applies your spending rules and merchant permissions → the order is recorded, held for your approval, or blocked. Decisions are written to the shared audit ledger.
+            </div>
+
             {/* Conversation Body */}
             <div style={{
               padding: 'clamp(16px, 3vw, 28px)',
@@ -1181,6 +1276,24 @@ export default function Screen1_Home({
               backgroundColor: '#FCFAF6'
             }}>
               {/* Message Feed */}
+              {messages.length === 0 && (
+                <div style={{
+                  maxWidth: '600px',
+                  margin: '18px auto',
+                  padding: '24px',
+                  borderRadius: '18px',
+                  background: '#FFFFFF',
+                  border: '1px solid var(--border-cream)',
+                  textAlign: 'center'
+                }}>
+                  <h2 style={{ margin: '0 0 8px', fontFamily: 'var(--font-serif)', fontSize: '23px', color: 'var(--ink)' }}>
+                    Ask Aria to find or compare a product
+                  </h2>
+                  <p style={{ margin: 0, color: 'var(--ink-secondary)', fontSize: '14px', lineHeight: 1.6 }}>
+                    Search only returns real catalog matches. If you loaded the sample merchant catalog, try “Find Aura Pro Silent Mechanical Keyboard”. Choose <strong>Review with Aria</strong> on an in-stock merchant listing to request a purchase.
+                  </p>
+                </div>
+              )}
               {messages.map((msg) => {
                 if (msg.sender === 'user') {
                   return (
@@ -1485,10 +1598,10 @@ export default function Screen1_Home({
                   }}>
                     <div>
                       <span style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 700, color: 'var(--forest-green)' }}>
-                        SUGGESTIONS · NOT ORDERS
+                        PRODUCT MATCHES · NOT ORDERS
                       </span>
                       <div style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                        Ask to order a specific option to run its governance check. Seller, stock, payment, and delivery details are not verified here.
+                        Choose an option to ask Aria to order it. The agent team checks merchant details and applies shared governance before recording an order.
                       </div>
                     </div>
 
@@ -1670,7 +1783,7 @@ export default function Screen1_Home({
                               }}>
                                 {isGovernedProduct
                                   ? agentActionData.decision === 'BLOCK' ? 'GOVERNANCE BLOCKED' : agentActionData.decision === 'HUMAN_APPROVAL' ? 'APPROVAL REQUIRED' : 'GOVERNANCE RECORDED'
-                                  : 'SUGGESTION · VERIFY DETAILS'}
+                                  : prod.isMerchantProduct ? 'MERCHANT CATALOG' : 'CATALOG SUGGESTION'}
                               </span>
 
                               <span style={{
@@ -1682,7 +1795,7 @@ export default function Screen1_Home({
                                 fontWeight: 600,
                                 border: '1px solid var(--border-cream)'
                               }}>
-                                {prod.rating}
+                                {prod.stock > 0 ? `${prod.stock} in stock` : prod.rating}
                               </span>
                             </div>
                           </div>
@@ -1719,7 +1832,9 @@ export default function Screen1_Home({
                                 <strong style={{ color: 'var(--forest-green)' }}>Details:</strong>{' '}
                                 {isGovernedProduct
                                   ? agentActionData.reasonText
-                                  : 'Demo catalog or live-search suggestion. Seller credentials, stock, and listing details have not been independently verified.'}
+                                  : prod.isMerchantProduct
+                                    ? `Published by ${prod.partner}. The merchant-reported stock is ${prod.stock}; shared governance checks the order before it is recorded.`
+                                    : `Catalog source: ${prod.source}. Confirm seller and stock during the governed order step.`}
                               </div>
 
                               {/* Buyer-Merchant Conflict & Governance Callout */}
@@ -1781,79 +1896,29 @@ export default function Screen1_Home({
                                 <div role="status" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
                                   {governedStatusLabel}
                                 </div>
-                              ) : isOverCap ? (
-                                <button
-                                  onClick={() => onNavigateToScreen('rules')}
-                                  style={{
-                                    width: '100%',
-                                    backgroundColor: '#FEE2E2',
-                                    color: '#B91C1C',
-                                    border: '1px solid #FCA5A5',
-                                    padding: '10px',
-                                    borderRadius: 'var(--radius-pill)',
-                                    fontSize: '12.5px',
-                                    fontWeight: 600,
-                                    cursor: 'pointer'
-                                  }}
-                                >
-                                  Adjust Spending Cap in Rules
-                                </button>
-                              ) : isOverThresh ? (
-                                <Button
-                                  variant="primary"
-                                  size="sm"
-                                  onClick={() => handleOrderProductCard(prod)}
-                                  style={{ width: '100%', backgroundColor: '#B45309', borderRadius: 'var(--radius-pill)', padding: '10px' }}
-                                >
-                                  Ask Aria to order (15-min hold)
-                                </Button>
-                              ) : (
+                              ) : prod.isMerchantProduct ? (
                                 <Button
                                   variant="primary"
                                   size="sm"
                                   onClick={() => handleOrderProductCard(prod)}
                                   icon={<ShoppingBag size={14} />}
                                   iconPosition="right"
-                                  style={{ width: '100%', borderRadius: 'var(--radius-pill)', padding: '10px' }}
+                                  style={{
+                                    width: '100%',
+                                    backgroundColor: isOverCap ? '#B91C1C' : isOverThresh ? '#B45309' : undefined,
+                                    borderRadius: 'var(--radius-pill)',
+                                    padding: '10px'
+                                  }}
                                 >
-                                  Ask Aria to order (15-min hold)
+                                  Review with Aria
                                 </Button>
+                              ) : (
+                                <div role="status" style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                                  No in-stock merchant listing is available to order.
+                                </div>
                               )}
                             </div>
 
-                            {/* Nearby multi-vendor offers (hyperlocal allocation) */}
-                            {!isGovernedProduct && (
-                              <div style={{ padding: '0 4px' }}>
-                                <VendorOffersPanel
-                                  productId={prod.id}
-                                  productName={prod.name}
-                                  buyerLocality={currentLocation?.locality || currentLocation?.city || ''}
-                                  currentUser={currentUser}
-                                  onShowToast={onShowToast}
-                                  onAllocated={(res) => {
-                                    onAddOrder?.({
-                                      id: res.order_id,
-                                      user_id: currentUser?.id,
-                                      item: prod.name,
-                                      subtitle: `Nearby delivery · ${res.vendor.locality}`,
-                                      price: res.vendor.price_paise / 100,
-                                      status: 'allocated',
-                                      timestamp: new Date().toLocaleString(),
-                                      merchant: res.vendor.store_name,
-                                      vendor_id: res.vendor.vendor_id,
-                                      vendor_name: res.vendor.store_name,
-                                      vendor_locality: res.vendor.locality,
-                                      destination: currentLocation?.locality || currentLocation?.city || ''
-                                    });
-                                    setAgentActionData(prev => prev ? {
-                                      ...prev,
-                                      allocatedVendor: res.vendor,
-                                      orderId: res.order_id
-                                    } : prev);
-                                  }}
-                                />
-                              </div>
-                            )}
                           </div>
                         </div>
                       );
@@ -2015,6 +2080,23 @@ export default function Screen1_Home({
           }}
         />
       )}
+
+      {/* ─── Product Detail Drawer/Modal ─── */}
+      <ProductDetailModal
+        product={selectedProduct}
+        isOpen={Boolean(selectedProduct)}
+        onClose={() => setSelectedProduct(null)}
+        currentUser={currentUser}
+        currentLocation={currentLocation}
+        onShowToast={onShowToast}
+        onNavigateToScreen={(screen) => {
+          if (screen === 'chat' && selectedProduct) {
+            runAgentWorkflow(`Find ${selectedProduct.name}`);
+          } else {
+            onNavigateToScreen?.(screen);
+          }
+        }}
+      />
     </div>
   );
 }
