@@ -67,7 +67,13 @@ class LLMClient:
             "reason": None if available else "model_not_installed"
         }
 
-    def generate_agent_thought(self, prompt: str, system_prompt: str) -> Dict[str, Any]:
+    def generate_agent_thought(
+        self,
+        prompt: str,
+        system_prompt: str,
+        num_predict: int = 128,
+        temperature: float = 0.2,
+    ) -> Dict[str, Any]:
         """
         Executes inference against local open-weight LLM runtime (Ollama)
         with strict bounded timeout and graceful fallback to satisfy SLA response time.
@@ -81,9 +87,9 @@ class LLMClient:
             "stream": False,
             "keep_alive": "5m",
             "options": {
-                "temperature": 0.2,
+                "temperature": temperature,
                 "top_p": 0.9,
-                "num_predict": 128
+                "num_predict": num_predict
             }
         }
 

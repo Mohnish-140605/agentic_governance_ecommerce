@@ -77,6 +77,19 @@ export async function sendAgentChat(query, userId = 'usr_priya', { explicitOrder
   }, 30000, true);
 }
 
+export async function askAriaQuestion(query, { userId = 'usr_priya', activeProduct = null, matchedProducts = [], location = '' } = {}) {
+  return _fetch('/api/agents/ask', {
+    method: 'POST',
+    body: JSON.stringify({
+      query,
+      user_id: userId,
+      active_product: activeProduct,
+      matched_products: matchedProducts,
+      location,
+    }),
+  }, 30000, true);
+}
+
 // ── SLA & Audit ───────────────────────────────────────────────────────────
 export async function fetchSLAMetrics() {
   return _fetch('/api/sla/metrics', {}, 2000);

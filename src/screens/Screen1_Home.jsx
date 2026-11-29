@@ -23,7 +23,7 @@ import AriaCopilotLogo from '../components/AriaCopilotLogo';
 import VoiceModal from '../components/VoiceModal';
 import ProductDetailModal from '../components/ProductDetailModal';
 import { formatFirstName } from '../data/navigation';
-import { fetchListings, sendAgentChat } from '../services/api';
+import { fetchListings, sendAgentChat, askAriaQuestion } from '../services/api';
 
 let homeMsgCounter = 600;
 
@@ -333,11 +333,16 @@ export default function Screen1_Home({
     const lower = queryText.toLowerCase();
 
     // 1. STAGE 1: UNDERSTAND USER REQUEST (Intent, Target constraints, Preferences)
-    const isExplicitBuy = !!directOrderTarget ||
-      lower.includes('order') ||
-      lower.includes('buy') ||
-      lower.includes('restock') ||
-      lower.includes('purchase');
+    const trimmedLower = lower.trim();
+    const isQuestionQuery =
+      trimmedLower.endsWith('?') ||
+      /^(why|what|how|when|where|who|which|compare|explain|show|check|tell|is\s|are\s|can\s|could\s|should\s|would\s|do\s|does\s)/i.test(trimmedLower);
+
+    const isExplicitBuy = !!directOrderTarget || (
+      !isQuestionQuery && (
+        /\b(?:order|buy|restock|purchase)\b/i.test(trimmedLower)
+      )
+    );
 
     // Extract numeric budget cap if stated in query
     let parsedBudget = null;
@@ -482,75 +487,102 @@ export default function Screen1_Home({
       }
     };
 
-    // Asynchronously synchronize with FastAPI Governance Engine & Live Online Search
-    sendAgentChat(queryText, currentUser?.id || 'usr_priya', { explicitOrder: isExplicitBuy }).then((serverData) => {
-      backendResponse = serverData;
-      const proposal = serverData?.workflow_state?.proposal;
-      const governance = serverData?.workflow_state?.governance_result;
-      if (serverData?.status === 'success' && proposal?.proposal_id && governance) {
-        executionPackage.backendConfirmed = true;
-        const serverOrderId = `CRN-${String(proposal.proposal_id).slice(-5)}`;
-        const serverProduct = {
-          ...executionPackage.primaryItem,
-          id: proposal.product_id || executionPackage.primaryItem.id,
-          name: proposal.product_name || executionPackage.primaryItem.name,
-          category: proposal.category || executionPackage.primaryItem.category,
-          price: Number(proposal.requested_price),
-          specs: proposal.metadata?.specs || executionPackage.primaryItem.specs,
-          partner: proposal.merchant_id || executionPackage.primaryItem.partner,
-          stock: Number(proposal.metadata?.stock) || 0,
-          isMerchantProduct: Boolean(proposal.metadata?.is_merchant_listing),
-          source: 'Merchant Catalog',
-          image: null
-        };
-        executionPackage.governedProductId = serverProduct.id;
-        executionPackage.orderId = serverOrderId;
-        executionPackage.proposalId = proposal.proposal_id;
-        executionPackage.decision = governance.decision;
-        executionPackage.reasonCode = governance.reason_code;
-        executionPackage.reasonText = governance.reason_text;
-        if (isExplicitBuy) {
-          executionPackage.primaryItem = serverProduct;
-          executionPackage.matchedProducts = [serverProduct];
-          executionPackage.receiptData = governance.decision === 'BLOCK' ? null : {
-            id: serverOrderId,
-            item: serverProduct.name,
-            price: serverProduct.price,
-            status: governance.decision === 'HUMAN_APPROVAL' ? 'needs_ok' : 'placed',
-            authorizedAt: new Date().toLocaleString(),
-            sha256: governance.audit_hash || null
-          };
-        }
-      }
-      if (!isExplicitBuy && serverData?.live_online_products && serverData.live_online_products.length > 0) {
-        const formattedLive = serverData.live_online_products.map(lp => ({
-          id: lp.id,
-          name: lp.name,
-          category: lp.category || 'Online Good',
-          price: Number(lp.price) || 0,
-          specs: lp.specs || lp.description || 'Verified Online Product',
-          acoustics: lp.is_merchant_product ? 'From the merchant-uploaded catalog' : '',
-          partner: lp.brand || lp.merchant || 'Seller details unavailable',
-          verified: true,
-          rating: lp.rating || '4.8 ★',
-          stock: Number(lp.stock) || 0,
-          source: lp.source || 'Catalog search',
-          isMerchantProduct: Boolean(lp.is_merchant_product),
-          batch: lp.is_merchant_product ? 'MERCHANT CATALOG' : 'CATALOG SEARCH',
-          delivery: lp.is_merchant_product ? 'Merchant fulfillment' : 'Confirm seller details',
-          image: lp.image || '/assets/framework_laptop.jpg',
-          keywords: [lp.name.toLowerCase()],
-          rationale: lp.is_merchant_product
-            ? 'Published by a merchant and matched from the shared catalog.'
-            : 'Suggested from catalog search. Confirm seller and stock before ordering.'
-        }));
-        executionPackage.primaryItem = formattedLive[0];
-        executionPackage.matchedProducts = formattedLive;
-      } else if (!isExplicitBuy) {
-        executionPackage.primaryItem = null;
-        executionPackage.matchedProducts = [];
-      }
-    }).catch((error) => {
+    // Asynchronously synchronize with FastAPI Governance Engine, Live Online Search & Ollama Q&A
+    const activeContextProduct = agentActionData?.primaryItem || executionPackage.primaryItem || null;
+    const chatPromise = isQuestionQuery && !isExplicitBuy
+      ? askAriaQuestion(queryText, {
+          userId: currentUser?.id || 'usr_priya',
+          activeProduct: activeContextProduct,
+          matchedProducts: matchedProducts.slice(0, 4),
+          location: currentLocation ? currentLocation.city : 'Bengaluru',
+        }).then((qaData) => {
+          backendResponse = { status: 'success', qa_answer: qaData?.answer, qa_provider: qaData?.provider };
+          executionPackage.primaryItem = activeContextProduct;
+          executionPackage.matchedProducts = matchedProducts.slice(0, 4);
+        })
+      : sendAgentChat(queryText, currentUser?.id || 'usr_priya', { explicitOrder: isExplicitBuy }).then(async (serverData) => {
+          backendResponse = serverData;
+          const proposal = serverData?.workflow_state?.proposal;
+          const governance = serverData?.workflow_state?.governance_result;
+          if (serverData?.status === 'success' && proposal?.proposal_id && governance) {
+            executionPackage.backendConfirmed = true;
+            const serverOrderId = `CRN-${String(proposal.proposal_id).slice(-5)}`;
+            const serverProduct = {
+              ...executionPackage.primaryItem,
+              id: proposal.product_id || executionPackage.primaryItem.id,
+              name: proposal.product_name || executionPackage.primaryItem.name,
+              category: proposal.category || executionPackage.primaryItem.category,
+              price: Number(proposal.requested_price),
+              specs: proposal.metadata?.specs || executionPackage.primaryItem.specs,
+              partner: proposal.merchant_id || executionPackage.primaryItem.partner,
+              stock: Number(proposal.metadata?.stock) || 0,
+              isMerchantProduct: Boolean(proposal.metadata?.is_merchant_listing),
+              source: 'Merchant Catalog',
+              image: null
+            };
+            executionPackage.governedProductId = serverProduct.id;
+            executionPackage.orderId = serverOrderId;
+            executionPackage.proposalId = proposal.proposal_id;
+            executionPackage.decision = governance.decision;
+            executionPackage.reasonCode = governance.reason_code;
+            executionPackage.reasonText = governance.reason_text;
+            if (isExplicitBuy) {
+              executionPackage.primaryItem = serverProduct;
+              executionPackage.matchedProducts = [serverProduct];
+              executionPackage.receiptData = governance.decision === 'BLOCK' ? null : {
+                id: serverOrderId,
+                item: serverProduct.name,
+                price: serverProduct.price,
+                status: governance.decision === 'HUMAN_APPROVAL' ? 'needs_ok' : 'placed',
+                authorizedAt: new Date().toLocaleString(),
+                sha256: governance.audit_hash || null
+              };
+            }
+          }
+          if (!isExplicitBuy && serverData?.live_online_products && serverData.live_online_products.length > 0) {
+            const formattedLive = serverData.live_online_products.map(lp => ({
+              id: lp.id,
+              name: lp.name,
+              category: lp.category || 'Online Good',
+              price: Number(lp.price) || 0,
+              specs: lp.specs || lp.description || 'Verified Online Product',
+              acoustics: lp.is_merchant_product ? 'From the merchant-uploaded catalog' : '',
+              partner: lp.brand || lp.merchant || 'Seller details unavailable',
+              verified: true,
+              rating: lp.rating || '4.8 ★',
+              stock: Number(lp.stock) || 0,
+              source: lp.source || 'Catalog search',
+              isMerchantProduct: Boolean(lp.is_merchant_product),
+              batch: lp.is_merchant_product ? 'MERCHANT CATALOG' : 'CATALOG SEARCH',
+              delivery: lp.is_merchant_product ? 'Merchant fulfillment' : 'Confirm seller details',
+              image: lp.image || '/assets/framework_laptop.jpg',
+              keywords: [lp.name.toLowerCase()],
+              rationale: lp.is_merchant_product
+                ? 'Published by a merchant and matched from the shared catalog.'
+                : 'Suggested from catalog search. Confirm seller and stock before ordering.'
+            }));
+            executionPackage.primaryItem = formattedLive[0];
+            executionPackage.matchedProducts = formattedLive;
+          } else if (!isExplicitBuy) {
+            try {
+              const qaData = await askAriaQuestion(queryText, {
+                userId: currentUser?.id || 'usr_priya',
+                activeProduct: activeContextProduct,
+                matchedProducts: [],
+                location: currentLocation ? currentLocation.city : 'Bengaluru',
+              });
+              if (qaData?.answer) {
+                backendResponse = { ...serverData, qa_answer: qaData.answer, qa_provider: qaData.provider };
+              }
+            } catch {
+              // ignore QA fallback error
+            }
+            executionPackage.primaryItem = activeContextProduct;
+            executionPackage.matchedProducts = [];
+          }
+        });
+
+    chatPromise.catch((error) => {
       console.error('Unable to verify the shopping request with the backend:', error);
       backendResponse = null;
     }).finally(() => {
@@ -631,11 +663,16 @@ export default function Screen1_Home({
       } else if (isExplicitBuy && finalDecision === 'AUTO_EXECUTE') {
         finalMessage = `Governance recorded order #${finalOrderId} for ${finalItem.name}. Payment and fulfillment are not connected in this demo.`;
       } else if (!isExplicitBuy && requestSucceeded) {
-        finalReason = 'Search only. No purchase authorization was requested and no order was placed.';
-        if (executionPackage.matchedProducts.length > 0) {
-          finalMessage = `I found ${executionPackage.matchedProducts.length} option${executionPackage.matchedProducts.length === 1 ? '' : 's'} from the shared catalog. Choose one and ask Aria to order it; the agent team will verify the seller and apply shared governance before recording anything.`;
+        if (serverData?.qa_answer) {
+          finalReason = `Answered by Aria (${serverData.qa_provider || 'ollama'}). No order was placed.`;
+          finalMessage = serverData.qa_answer;
         } else {
-          finalMessage = 'I could not find a matching product in the available catalogs. Try another product name or adjust your search. No order was placed.';
+          finalReason = 'Search only. No purchase authorization was requested and no order was placed.';
+          if (executionPackage.matchedProducts.length > 0) {
+            finalMessage = `I found ${executionPackage.matchedProducts.length} option${executionPackage.matchedProducts.length === 1 ? '' : 's'} from the shared catalog. Choose one and ask Aria to order it; the agent team will verify the seller and apply shared governance before recording anything.`;
+          } else {
+            finalMessage = 'I could not find a matching product in the available catalogs. Try another product name or adjust your search. No order was placed.';
+          }
         }
       } else if (!requestSucceeded) {
         executionPackage.matchedProducts = [];

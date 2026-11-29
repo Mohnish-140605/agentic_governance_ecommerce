@@ -372,4 +372,24 @@ def test_vendor_revenue_dashboard():
     assert "net_earnings_inr" in body["summary"]
 
 
+def test_ask_aria_ollama_qa():
+    res = client.post("/api/agents/ask", json={
+        "query": "why is this a good purchase?",
+        "user_id": "usr_priya",
+        "active_product": {
+            "name": "Aura Mechanical Keyboard",
+            "price": 12499,
+            "specs": "Gasket-mounted, hot-swappable tactile switches",
+            "partner": "Aura Craft & Tech Studios"
+        },
+        "location": "Bengaluru"
+    })
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "success"
+    assert isinstance(data["answer"], str) and len(data["answer"].strip()) > 0
+    assert "provider" in data
+
+
+
 

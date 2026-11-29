@@ -343,6 +343,117 @@ async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...
     }
 
 
+@app.post("/api/agents/ask")
+async def ask_aria_question(request: Request, payload: Dict[str, Any] = Body(...)):
+    """
+    Conversational Q&A endpoint powered by the local Ollama open-weight model.
+    Answers any buyer question using live catalog, active product context,
+    user orders, and deterministic governance rules — without placing an order.
+    """
+    query = (payload.get("query") or "").strip()
+    user_id = payload.get("user_id", "usr_priya")
+    if not query:
+        raise HTTPException(status_code=400, detail="Query cannot be empty.")
+    if len(query) > 2000:
+        raise HTTPException(status_code=400, detail="Query too long (max 2000 chars).")
+
+    active_product = payload.get("active_product") or {}
+    matched_products = payload.get("matched_products") or []
+    location = payload.get("location") or "Bengaluru"
+
+    # Gather live catalog & user order context
+    try:
+        listings = db.get_listings()[:12]
+    except Exception:
+        listings = []
+    try:
+        user_orders = db.get_orders(user_id=user_id)
+    except Exception:
+        user_orders = []
+
+    spent_total = sum(
+        float(o.get("price") or 0)
+        for o in user_orders
+        if o.get("status") in ("placed", "dispatched", "delivered", "allocated")
+    )
+    remaining_cap = max(0.0, current_rule.monthly_cap - spent_total)
+
+    context_lines = [
+        f"Buyer Location: {location}",
+        f"Governance Rules: Monthly Spending Cap = ₹{current_rule.monthly_cap:,.0f}, "
+        f"Auto-Approval Threshold = ₹{current_rule.approval_threshold:,.0f}, "
+        f"Tranquility Hold = {current_rule.tranquility_hold_minutes} mins.",
+        f"Current Usage: ₹{spent_total:,.0f} spent across {len(user_orders)} orders; "
+        f"Remaining Monthly Allowance = ₹{remaining_cap:,.0f}."
+    ]
+
+    if active_product and active_product.get("name"):
+        context_lines.append(
+            f"Active Product Discussed: {active_product.get('name')} | "
+            f"Price: ₹{active_product.get('price', 0)} | "
+            f"Specs: {active_product.get('specs', '')} | "
+            f"Acoustics: {active_product.get('acoustics', '')} | "
+            f"Merchant: {active_product.get('partner') or active_product.get('merchant', 'Verified Partner')}"
+        )
+
+    if matched_products:
+        summary_items = [
+            f"- {p.get('name')} (₹{p.get('price', 0)}, {p.get('specs', '')}, {p.get('acoustics', '')})"
+            for p in matched_products[:4] if p.get("name")
+        ]
+        if summary_items:
+            context_lines.append("Matched Products:\n" + "\n".join(summary_items))
+    elif listings:
+        catalog_items = [
+            f"- {l.get('name')} (₹{l.get('price', 0)}, stock={l.get('stock', 0)}, merchant={l.get('merchant', '')})"
+            for l in listings[:6]
+        ]
+        context_lines.append("Available Merchant Catalog Sample:\n" + "\n".join(catalog_items))
+
+    system_prompt = (
+        "You are Aria, Cairn's mindful, transparent AI shopping & governance assistant. "
+        "Answer the user's question directly, accurately, and concisely in plain English (2-5 sentences). "
+        "Use the provided Cairn context (products, specs, acoustics, merchant info, monthly spending cap, "
+        "remaining allowance, and governance rules) whenever relevant. "
+        "If the user asks a general knowledge or shopping advice question, answer it helpfully. "
+        "Never invent fake order IDs or claim an order was placed."
+    )
+    prompt = "Context:\n" + "\n".join(context_lines) + f"\n\nUser Question: {query}\n\nAnswer:"
+
+    llm_res = llm_client.generate_agent_thought(
+        prompt=prompt,
+        system_prompt=system_prompt,
+        num_predict=260,
+        temperature=0.35
+    )
+
+    answer_text = llm_res["text"]
+    if llm_res.get("fallback_used"):
+        # Deterministic helpful fallback if Ollama is unreachable
+        if "allowance" in query.lower() or "cap" in query.lower() or "budget" in query.lower():
+            answer_text = (
+                f"Your monthly spending cap is ₹{current_rule.monthly_cap:,.0f} and your auto-approval threshold is "
+                f"₹{current_rule.approval_threshold:,.0f}. You have spent ₹{spent_total:,.0f} so far, leaving "
+                f"₹{remaining_cap:,.0f} in your monthly allowance."
+            )
+        elif active_product and active_product.get("name"):
+            answer_text = (
+                f"{active_product.get('name')} (₹{active_product.get('price', 0)}) is offered by "
+                f"{active_product.get('partner') or active_product.get('merchant', 'a verified merchant')}. "
+                f"Specs: {active_product.get('specs') or 'Verified catalog item'}. "
+                f"Remaining monthly allowance: ₹{remaining_cap:,.0f}."
+            )
+
+    return {
+        "status": "success",
+        "answer": answer_text,
+        "provider": llm_res["provider"],
+        "latency_ms": llm_res["latency_ms"],
+        "fallback_used": llm_res["fallback_used"],
+        "remaining_allowance": remaining_cap,
+    }
+
+
 @app.get("/api/products/search")
 async def search_live_products(
     q: str = "",
