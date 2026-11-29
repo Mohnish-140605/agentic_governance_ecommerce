@@ -71,6 +71,10 @@ class MarketplaceStore:
                 promo_ends_at REAL,
                 sku TEXT,
                 specs TEXT,
+                shipping_charge_paise INTEGER,
+                estimated_delivery_days INTEGER,
+                warranty TEXT,
+                return_policy TEXT,
                 status TEXT DEFAULT 'active',
                 created_at REAL,
                 UNIQUE(vendor_id, product_id)
@@ -175,6 +179,10 @@ class MarketplaceStore:
                 ("payment_status", "ALTER TABLE orders ADD COLUMN payment_status TEXT"),
                 ("carrier_name", "ALTER TABLE orders ADD COLUMN carrier_name TEXT"),
                 ("tracking_ref", "ALTER TABLE orders ADD COLUMN tracking_ref TEXT"),
+                ("shipping_charge_paise", "ALTER TABLE vendor_products ADD COLUMN shipping_charge_paise INTEGER"),
+                ("estimated_delivery_days", "ALTER TABLE vendor_products ADD COLUMN estimated_delivery_days INTEGER"),
+                ("warranty", "ALTER TABLE vendor_products ADD COLUMN warranty TEXT"),
+                ("return_policy", "ALTER TABLE vendor_products ADD COLUMN return_policy TEXT"),
             ]:
                 try:
                     session.execute(text(ddl))
@@ -335,6 +343,41 @@ class MarketplaceStore:
             rows = session.execute(text(sql + " ORDER BY vp.price_paise"),
                                    {"pid": product_id}).mappings().all()
             return [dict(r) for r in rows]
+
+    def search_products(self, query: str, limit: int = 12) -> List[Dict[str, Any]]:
+        """Search canonical marketplace products and attach their separate offers."""
+        from ..services.product_fetcher import _relevance
+        with SessionLocal() as session:
+            rows = session.execute(text("""
+                SELECT product_id, product_name, category, specs, MAX(created_at) AS created_at
+                FROM vendor_products WHERE status='active'
+                GROUP BY product_id
+            """)).mappings().all()
+        from ..models.database import db
+        legacy_ids = {}
+        for listing in db.get_listings():
+            key = " ".join(str(listing.get("name") or "").lower().split())
+            legacy_ids.setdefault(key, listing.get("id"))
+        products = []
+        for row in rows:
+            item = dict(row)
+            item["legacy_id"] = legacy_ids.get(" ".join(str(item.get("product_name") or "").lower().split()))
+            item["_score"] = _relevance(query, {
+                **item, "name": item.get("product_name", ""),
+                "description": item.get("specs", "")
+            })
+            if item["_score"]:
+                offers = self.get_product_offers(item["product_id"], include_out_of_stock=False)
+                if offers:
+                    item["offers"] = offers
+                    item["price"] = min(o["price_paise"] for o in offers) / 100
+                    item["stock"] = sum(o["stock"] for o in offers)
+                    item["merchant"] = f"{len(offers)} sellers"
+                    products.append(item)
+        products.sort(key=lambda p: p["_score"], reverse=True)
+        for item in products:
+            item.pop("_score", None)
+        return products[:limit]
 
     def get_vendor_product(self, vendor_id: str, product_id: str) -> Optional[Dict[str, Any]]:
         with SessionLocal() as session:

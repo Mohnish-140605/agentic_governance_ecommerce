@@ -38,8 +38,8 @@ export default function PDFCatalogUploader({ onUploadSuccess, onShowToast, curre
   const handleFileSelection = (file) => {
     setErrorMessage(null);
     setUploadResult(null);
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      setErrorMessage('Please select a valid PDF file (.pdf).');
+    if (!/\.(pdf|csv)$/i.test(file.name)) {
+      setErrorMessage('Please select a PDF catalog or CSV offer file.');
       return;
     }
     setSelectedFile(file);
@@ -92,8 +92,7 @@ export default function PDFCatalogUploader({ onUploadSuccess, onShowToast, curre
       border: '1px solid var(--border-cream)',
       borderRadius: '16px',
       padding: '24px',
-      marginBottom: '24px',
-      boxShadow: 'var(--shadow-warm-sm)'
+      marginBottom: '20px'
     }}>
       <div style={{
         display: 'flex',
@@ -124,10 +123,10 @@ export default function PDFCatalogUploader({ onUploadSuccess, onShowToast, curre
               color: 'var(--ink)',
               margin: '0 0 4px 0'
             }}>
-              PDF Product Catalog Ingestion
+              Product Catalog Import
             </h2>
             <p style={{ fontSize: '13px', color: 'var(--ink-muted)', margin: 0 }}>
-              Upload any product catalog or spec sheet PDF. Our parser extracts products, validates them via the Governance Engine, and assigns local fulfillment hubs based on buyer location.
+              Upload a PDF catalog or structured CSV offers file. Products are checked by the Governance Engine and saved as individual merchant offers.
             </p>
           </div>
         </div>
@@ -180,7 +179,7 @@ export default function PDFCatalogUploader({ onUploadSuccess, onShowToast, curre
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf,application/pdf"
+          accept=".pdf,.csv,application/pdf,text/csv"
           onChange={handleFileChange}
           style={{ display: 'none' }}
         />
@@ -203,7 +202,7 @@ export default function PDFCatalogUploader({ onUploadSuccess, onShowToast, curre
               Click to browse
             </span>{' '}
             <span style={{ fontSize: '14px', color: 'var(--ink-muted)' }}>
-              or drag & drop your product catalog PDF here
+              or drag & drop your product catalog PDF or CSV here
             </span>
           </div>
           <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>

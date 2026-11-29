@@ -120,10 +120,10 @@ export default function NotificationsCentre({
     const scope = `${recipientType}:${recipientId}`;
     const es = subscribeEvents(scope, (event) => {
       if (['ORDER_CREATED', 'VENDOR_ALLOCATED', 'NEW_ORDER_REQUEST',
-           'VENDOR_ACKNOWLEDGED', 'VENDOR_ACCEPTED', 'VENDOR_REJECTED',
-           'ORDER_PREPARING', 'ORDER_DISPATCHED', 'ORDER_DELIVERED', 'PRICE_CHANGE_PROPOSED',
-           'PRICE_APPROVED', 'PRICE_REJECTED', 'BUYER_APPROVED', 'BUYER_REJECTED',
-           'SLA_BREACHED', 'VENDOR_REASSIGNED', 'NO_VENDOR_AVAILABLE'].includes(event.type)) {
+        'VENDOR_ACKNOWLEDGED', 'VENDOR_ACCEPTED', 'VENDOR_REJECTED',
+        'ORDER_PREPARING', 'ORDER_DISPATCHED', 'ORDER_DELIVERED', 'PRICE_CHANGE_PROPOSED',
+        'PRICE_APPROVED', 'PRICE_REJECTED', 'BUYER_APPROVED', 'BUYER_REJECTED',
+        'SLA_BREACHED', 'VENDOR_REASSIGNED', 'NO_VENDOR_AVAILABLE'].includes(event.type)) {
         load({ notifyNew: true });
         onOrderEvent?.(event);
       }
@@ -239,21 +239,32 @@ export default function NotificationsCentre({
     <div style={{ position: 'relative' }}>
       <button
         onClick={() => setOpen(!open)}
-        aria-label="Notifications"
+        aria-label={`Notifications${unread > 0 ? `, ${unread} unread` : ''}`}
         aria-expanded={open}
         aria-controls={`notifications-panel-${recipientType}`}
         style={{
-          position: 'relative', background: 'none', border: 'none', cursor: 'pointer',
-          padding: '8px', borderRadius: '10px', color: 'var(--ink)'
+          position: 'relative',
+          width: '38px',
+          height: '38px',
+          borderRadius: '50%',
+          backgroundColor: '#FFFFFF',
+          border: '1px solid var(--border-cream)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: 'var(--ink)',
+          boxShadow: 'var(--shadow-warm-sm)',
+          cursor: 'pointer'
         }}
       >
-        <Bell size={20} />
+        <Bell size={19} aria-hidden="true" />
         {unread > 0 && (
           <span style={{
-            position: 'absolute', top: '2px', right: '2px',
+            position: 'absolute', top: '-3px', right: '-3px',
             background: '#DC2626', color: '#fff', fontSize: '9px', fontWeight: 800,
             minWidth: '16px', height: '16px', borderRadius: '9999px',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px'
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px',
+            border: '2px solid #FFFFFF'
           }}>
             {unread > 9 ? '9+' : unread}
           </span>
@@ -286,13 +297,13 @@ export default function NotificationsCentre({
                 Sound {soundEnabled ? 'on' : 'off'}
               </button>
               {unread > 0 && (
-              <button onClick={markAllRead} style={{
-                background: 'none', border: 'none', cursor: 'pointer',
-                fontSize: '11.5px', fontWeight: 700, color: 'var(--forest-green)',
-                display: 'inline-flex', alignItems: 'center', gap: '4px'
-              }}>
-                <CheckCheck size={13} /> Mark all read
-              </button>
+                <button onClick={markAllRead} style={{
+                  background: 'none', border: 'none', cursor: 'pointer',
+                  fontSize: '11.5px', fontWeight: 700, color: 'var(--forest-green)',
+                  display: 'inline-flex', alignItems: 'center', gap: '4px'
+                }}>
+                  <CheckCheck size={13} /> Mark all read
+                </button>
               )}
             </div>
           </div>

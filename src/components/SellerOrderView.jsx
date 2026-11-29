@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Clock, MapPin, Package, RefreshCw, Truck } from 'lucide-react';
-import { dispatchOrder, fetchOrders } from '../services/api';
+import { dispatchOrder, fetchVendorOrders } from '../services/api';
 
 const ORDER_STATUSES = [
-  { id: 'needs_ok', label: 'Awaiting approval' },
-  { id: 'placed', label: 'Placed' },
+  { id: 'allocated', label: 'Awaiting vendor' },
+  { id: 'acknowledged', label: 'Acknowledged' },
+  { id: 'accepted', label: 'Accepted' },
+  { id: 'preparing', label: 'Preparing' },
   { id: 'dispatched', label: 'Dispatched' },
-  { id: 'failed', label: 'Failed' },
+  { id: 'delivered', label: 'Delivered' },
+  { id: 'rejected', label: 'Declined' },
   { id: 'cancelled', label: 'Cancelled' }
 ];
 
@@ -15,7 +18,8 @@ const statusLabel = (status) => (
 );
 
 export default function SellerOrderView({
-  onShowToast
+  onShowToast,
+  vendorId
 }) {
   const [activeTab, setActiveTab] = useState('all');
   const [dispatchingOrderId, setDispatchingOrderId] = useState(null);
@@ -31,7 +35,8 @@ export default function SellerOrderView({
       setRefreshError(null);
     }
     try {
-      const orders = await fetchOrders();
+      const result = await fetchVendorOrders(vendorId);
+      const orders = result?.orders;
       const available = Array.isArray(orders);
       setOrdersAvailable(available);
       setSellerOrders(available ? orders.map((order) => {
@@ -55,7 +60,7 @@ export default function SellerOrderView({
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [vendorId]);
 
   useEffect(() => {
     loadOrders();
@@ -63,7 +68,7 @@ export default function SellerOrderView({
 
   const refreshOrders = () => loadOrders({ manual: true });
   const recordedOrderValue = sellerOrders
-    .filter((order) => ['placed', 'dispatched'].includes(order.status))
+    .filter((order) => ['placed', 'allocated', 'acknowledged', 'accepted', 'preparing', 'dispatched', 'delivered'].includes(order.status))
     .reduce((total, order) => total + (Number(order.price) || 0), 0);
   const filteredOrders = activeTab === 'all'
     ? sellerOrders

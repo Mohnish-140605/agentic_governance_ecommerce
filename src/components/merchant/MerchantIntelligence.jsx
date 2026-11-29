@@ -15,8 +15,8 @@ const buildInsightCategories = (listings, orders, isAvailable) => {
     const stock = Number(product.stock);
     return stock > 0 && stock <= 5;
   });
-  const completedOrders = recordedOrders.filter((order) => ['placed', 'dispatched'].includes(order.status));
-  const salesByProduct = completedOrders.reduce((totals, order) => {
+  const recordedSalesOrders = recordedOrders.filter((order) => ['placed', 'allocated', 'acknowledged', 'accepted', 'preparing', 'dispatched', 'delivered'].includes(order.status));
+  const salesByProduct = recordedSalesOrders.reduce((totals, order) => {
     const name = order.product_name || order.item;
     if (name) totals[name] = (totals[name] || 0) + 1;
     return totals;
@@ -53,21 +53,19 @@ const buildInsightCategories = (listings, orders, isAvailable) => {
       insights: !isAvailable
         ? [insight('Sales data unavailable', 'Reconnect to the backend to review sales and inventory.', 'Refresh data')]
         : [
-          ...(lowStockProducts.length
-            ? [insight(
-              `Restock ${lowStockProducts.slice(0, 2).map((product) => product.name).join(', ')}`,
-              `Only ${lowStockProducts.slice(0, 2).map((product) => `${product.stock} left for ${product.name}`).join('; ')}. Restocking can prevent missed orders.`,
-              'Review inventory'
-            )]
-            : []),
+          ...lowStockProducts.slice(0, 2).map((product) => insight(
+            `Restock ${product.name}`,
+            `Only ${product.stock} left. Review stock levels to prevent missed orders.`,
+            'Review inventory'
+          )),
           ...(bestSeller
             ? [insight(
               `Top seller: ${bestSeller[0]}`,
-              `${bestSeller[1]} completed order${bestSeller[1] === 1 ? '' : 's'} recorded. Keep stock available and use its details to inform similar listings.`,
+              `${bestSeller[1]} recorded order${bestSeller[1] === 1 ? '' : 's'}. Keep stock available and use its details to inform similar listings.`,
               'View sales'
             )]
             : [insight(
-              'No completed sales recorded yet',
+              'No order activity recorded yet',
               'Use specific product names, complete specifications, and accurate inventory to help buyers find the right products.',
               'Improve product discovery'
             )])
@@ -89,7 +87,7 @@ const buildInsightCategories = (listings, orders, isAvailable) => {
           )]
           : [insight(
             'No open fulfilment requests',
-            `${completedOrders.length} completed order${completedOrders.length === 1 ? '' : 's'} recorded. Keep dispatch and stock information up to date.`,
+            `${recordedSalesOrders.length} order${recordedSalesOrders.length === 1 ? '' : 's'} recorded. Keep dispatch and stock information up to date.`,
             'View orders'
           )]
     }
@@ -100,7 +98,7 @@ export default function MerchantIntelligence({ listings = [], orders = [], isAva
   const categories = buildInsightCategories(listings, orders, isAvailable);
 
   return (
-    <div style={{ marginTop: '32px' }}>
+    <div style={{ marginTop: '0', minWidth: 0, width: '100%' }}>
       {/* Header */}
       <div style={{
         display: 'flex',
@@ -146,7 +144,7 @@ export default function MerchantIntelligence({ listings = [], orders = [], isAva
       {/* Insight Cards Grid */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
+        gridTemplateColumns: 'minmax(0, 1fr)',
         gap: '20px'
       }}>
         {categories.map((category) => {
@@ -158,7 +156,8 @@ export default function MerchantIntelligence({ listings = [], orders = [], isAva
                 backgroundColor: '#FFFFFF',
                 border: '1px solid var(--border-cream)',
                 borderRadius: '16px',
-                padding: '24px',
+                padding: '20px',
+                minWidth: 0,
                 transition: 'all 0.2s ease'
               }}
             >
@@ -193,7 +192,7 @@ export default function MerchantIntelligence({ listings = [], orders = [], isAva
                     fontSize: '12px',
                     color: 'var(--ink-muted)'
                   }}>
-                    {category.insights.length} insights
+                    {category.insights.length} {category.insights.length === 1 ? 'insight' : 'insights'}
                   </p>
                 </div>
               </div>
@@ -213,6 +212,7 @@ export default function MerchantIntelligence({ listings = [], orders = [], isAva
                     <div style={{
                       fontSize: '13px',
                       fontWeight: 600,
+                      overflowWrap: 'anywhere',
                       color: 'var(--ink)',
                       marginBottom: '4px'
                     }}>
@@ -222,6 +222,7 @@ export default function MerchantIntelligence({ listings = [], orders = [], isAva
                       fontSize: '12px',
                       color: 'var(--ink-secondary)',
                       lineHeight: 1.5,
+                      overflowWrap: 'anywhere',
                       marginBottom: '10px'
                     }}>
                       {insight.description}

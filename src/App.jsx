@@ -84,7 +84,11 @@ function mapBackendOrders(backendOrders) {
       tracking_ref: order.tracking_ref,
       destination: order.destination,
       flagReason: order.flag_reason,
-      sha256: order.sha256
+      sha256: order.sha256,
+      stamps: order.stamps,
+      paymentChannel: order.payment_channel || order.paymentChannel || 'Not connected in this demo',
+      image: order.image || null,
+      created_at: order.created_at
     };
   });
 }
@@ -112,6 +116,7 @@ export default function App() {
 
   const [rules, setRules] = useState(INITIAL_RULES);
   const [orders, setOrders] = useState([]);
+  const [buyerOrdersAvailable, setBuyerOrdersAvailable] = useState(false);
   const [listingsRefreshVersion, setListingsRefreshVersion] = useState(0);
   const [chatPrompt, setChatPrompt] = useState('');
   const [guardrailItem, setGuardrailItem] = useState({
@@ -167,6 +172,7 @@ export default function App() {
       const backendOrders = await fetchOrders(buyerId);
       if (requestId === buyerOrdersRequestRef.current && Array.isArray(backendOrders)) {
         setOrders(mapBackendOrders(backendOrders));
+        setBuyerOrdersAvailable(true);
       }
     } catch (error) {
       console.error('[Buyer orders] Failed to refresh orders:', error);
@@ -218,6 +224,7 @@ export default function App() {
   const handleBuyerSignIn = (user) => {
     const enriched = { ...user, role: 'buyer' };
     setOrders([]);
+    setBuyerOrdersAvailable(false);
     setCurrentUser(enriched);
     saveSession('buyer', enriched);
     setAppState('buyer_app');
@@ -263,7 +270,10 @@ export default function App() {
     const role = appState === 'merchant_app' ? 'merchant' : 'buyer';
     const enriched = { ...user, role };
     if (role === 'merchant') setMerchantVendorId(enriched.vendor_id || 'VEN-BLR-001');
-    else setOrders([]);
+    else {
+      setOrders([]);
+      setBuyerOrdersAvailable(false);
+    }
     setCurrentUser(enriched);
     saveSession(role, enriched);
     showToast(`Welcome, ${user.name}! Authenticated with Google.`);
@@ -357,7 +367,10 @@ export default function App() {
 
     setCurrentUser(session);
     if (isSeller) setMerchantVendorId(session.vendor_id || 'VEN-BLR-001');
-    else if (session.id !== currentUser?.id) setOrders([]);
+    else if (session.id !== currentUser?.id) {
+      setOrders([]);
+      setBuyerOrdersAvailable(false);
+    }
     setAppState(isSeller ? 'merchant_app' : 'buyer_app');
     setActiveScreen(screenId);
   };
@@ -500,11 +513,7 @@ export default function App() {
         onSwitchRole={handleSwitchRole}
         cartCount={pendingApprovalsCount}
         pendingApprovalsCount={pendingApprovalsCount}
-      />
-
-      {/* Notifications centre — SSE live updates */}
-      {currentUser?.id && (
-        <div style={{ position: 'fixed', top: '14px', right: '14px', zIndex: 60 }}>
+        notificationsSlot={currentUser?.id ? (
           <NotificationsCentre
             key={`${currentUser.role}:${currentUser.role === 'merchant' ? merchantVendorId : currentUser.id}`}
             recipientType={currentUser.role === 'merchant' ? 'vendor' : 'user'}
@@ -512,8 +521,8 @@ export default function App() {
             onOrderEvent={handleMarketplaceEvent}
             onNavigateToScreen={handleNavigateToScreen}
           />
-        </div>
-      )}
+        ) : null}
+      />
 
       {/* Main Content */}
       <main style={{ flex: 1 }}>
@@ -569,6 +578,7 @@ export default function App() {
                 onShowToast={showToast}
                 currentUser={currentUser}
                 currentLocation={currentLocation}
+                ordersAvailable={buyerOrdersAvailable}
               />
             )}
             {activeScreen === 'rules' && (
@@ -604,6 +614,7 @@ export default function App() {
                 currentLocation={currentLocation}
                 onShowToast={showToast}
                 currentUser={currentUser}
+                vendorId={merchantVendorId}
                 onVendorChange={setMerchantVendorId}
               />
             )}
@@ -615,6 +626,7 @@ export default function App() {
             {activeScreen === 'seller_orders' && (
               <SellerOrderView
                 onShowToast={showToast}
+                vendorId={currentUser?.vendor_id || 'VEN-BLR-001'}
               />
             )}
           </>

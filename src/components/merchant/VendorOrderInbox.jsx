@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Store, Package, MapPin, Clock, CheckCircle, XCircle, Truck, Tag, RefreshCw } from 'lucide-react';
 import { fetchVendors, fetchVendorOrders, subscribeEvents, vendorOrderAction } from '../../services/api';
 
@@ -21,7 +21,7 @@ const STATUS_STYLE = {
  * Vendor picks their store (demo), sees allocated orders, and can
  * acknowledge / accept / reject / propose price / dispatch.
  */
-export default function VendorOrderInbox({ onShowToast, currentUser, onVendorChange }) {
+export default function VendorOrderInbox({ onShowToast, currentUser, onVendorChange, onOrdersChanged }) {
   const [vendors, setVendors] = useState([]);
   const [vendorId, setVendorId] = useState(currentUser?.vendor_id || 'VEN-BLR-001');
   const [orders, setOrders] = useState([]);
@@ -32,6 +32,9 @@ export default function VendorOrderInbox({ onShowToast, currentUser, onVendorCha
   const [priceDraft, setPriceDraft] = useState({});
   const [carrierDraft, setCarrierDraft] = useState({});
   const [trackingDraft, setTrackingDraft] = useState({});
+  const onOrdersChangedRef = useRef(onOrdersChanged);
+
+  useEffect(() => { onOrdersChangedRef.current = onOrdersChanged; }, [onOrdersChanged]);
 
   useEffect(() => {
     let active = true;
@@ -68,6 +71,7 @@ export default function VendorOrderInbox({ onShowToast, currentUser, onVendorCha
         'PRICE_REJECTED', 'BUYER_APPROVED', 'BUYER_REJECTED',
         'SLA_BREACHED'].includes(event.type)) {
         load();
+        onOrdersChangedRef.current?.();
       }
     });
     const refreshTimer = window.setInterval(load, 30000);
@@ -91,6 +95,7 @@ export default function VendorOrderInbox({ onShowToast, currentUser, onVendorCha
         onShowToast?.(`${action} → ${res?.status || 'completed'}`);
       }
       await load();
+      onOrdersChanged?.();
     } catch (e) {
       onShowToast?.(`Action failed: ${e.message}`);
     } finally {
@@ -119,10 +124,10 @@ export default function VendorOrderInbox({ onShowToast, currentUser, onVendorCha
             <Store size={16} /> Vendor order inbox
           </div>
           <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '18px', fontWeight: 600, color: 'var(--ink)' }}>
-            Assigned orders
+            Store order activity
           </h3>
           <p style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>
-            Order requests, fulfillment actions, and updates shared with buyers
+            Allocated orders are actionable. Earlier catalog-linked orders are shown as history.
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -152,7 +157,7 @@ export default function VendorOrderInbox({ onShowToast, currentUser, onVendorCha
 
       <div role="group" aria-label="Filter merchant orders" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '14px' }}>
         {[
-          ['all', `All (${orders.length})`],
+          ['all', `All activity (${orders.length})`],
           ['needs_action', `Needs action (${ordersNeedingAction})`],
           ['in_progress', 'Accepted / preparing'],
           ['shipped', 'Shipped / delivered']
@@ -188,6 +193,7 @@ export default function VendorOrderInbox({ onShowToast, currentUser, onVendorCha
           const riskySla = (o.sla_instances || []).find((s) => s.status === 'AT_RISK' || s.status === 'BREACHED');
           const slaRisk = Boolean(riskySla);
           const isPending = pending.includes(o);
+          const isAllocatedHere = Boolean(o.allocation);
           return (
             <div key={o.id} style={{
               padding: '14px', borderRadius: '12px',
@@ -197,13 +203,18 @@ export default function VendorOrderInbox({ onShowToast, currentUser, onVendorCha
               <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>{o.item || o.product_name}</span>
+                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>{o.item || o.product_name || 'Order item'}</span>
                     <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 8px', borderRadius: '9999px', background: st.bg, color: st.fg }}>
                       {st.label}
                     </span>
                     {slaRisk && (
                       <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 8px', borderRadius: '9999px', background: '#FEF3C7', color: '#B45309', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <Clock size={10} /> {riskySla.sla_type.replace(/_/g, ' ')} {riskySla.status.toLowerCase()}
+                        <Clock size={10} /> {(riskySla.sla_type || 'sla').replace(/_/g, ' ')} {String(riskySla.status || '').toLowerCase()}
+                      </span>
+                    )}
+                    {!isAllocatedHere && (
+                      <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 8px', borderRadius: '9999px', background: '#F3F0E8', color: 'var(--ink-secondary)' }}>
+                        Legacy order · view only
                       </span>
                     )}
                   </div>
@@ -217,7 +228,7 @@ export default function VendorOrderInbox({ onShowToast, currentUser, onVendorCha
                 </div>
               </div>
 
-              {isPending && (
+              {isPending && isAllocatedHere && (
                 <div style={{ display: 'flex', gap: '8px', marginTop: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
                   {o.status === 'allocated' && (
                     <>
@@ -285,10 +296,10 @@ export default function VendorOrderInbox({ onShowToast, currentUser, onVendorCha
                       />
                       <button
                         onClick={() => act(o.id, 'dispatch', {
-                          carrier_name: carrierDraft[o.id],
-                          tracking_ref: trackingDraft[o.id].trim()
+                          carrier_name: carrierDraft[o.id]?.trim(),
+                          tracking_ref: trackingDraft[o.id]?.trim()
                         })}
-                        disabled={Boolean(busy) || !carrierDraft[o.id] || !trackingDraft[o.id]?.trim()}
+                        disabled={Boolean(busy) || !carrierDraft[o.id]?.trim() || !trackingDraft[o.id]?.trim()}
                         style={btnStyle('#166534', '#DCFCE7')}>
                         <Truck size={12} style={{ marginRight: '4px', verticalAlign: '-2px' }} />Confirm shipment
                       </button>

@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { MapPin, Package, ShieldCheck, Truck, ChevronDown, ChevronUp, Store } from 'lucide-react';
 import { fetchProductOffers, allocateOrder } from '../services/api';
 
-const inr = (paise) => `₹${(paise / 100).toLocaleString('en-IN')}`;
+const inr = (paise) => {
+  const value = Number(paise);
+  if (!Number.isFinite(value) || value <= 0) return '—';
+  return `₹${(value / 100).toLocaleString('en-IN')}`;
+};
 
 /**
  * VendorOffersPanel — shows ranked nearby vendor offers for a catalogue
@@ -112,13 +116,16 @@ export default function VendorOffersPanel({ productId, productName, buyerLocalit
                       </div>
                       <div style={{ display: 'flex', gap: '10px', marginTop: '3px', fontSize: '11px', color: 'var(--ink-secondary)', flexWrap: 'wrap' }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <MapPin size={11} /> {v.distance_km} km · {v.locality}
+                          <MapPin size={11} /> {v.distance_km != null ? `${v.distance_km} km` : 'Nearby'}{v.locality ? ` · ${v.locality}` : ''}
                         </span>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <Package size={11} /> {v.stock} in stock
+                          <Package size={11} /> {v.stock != null ? `${v.stock} in stock` : 'Stock available'}
                         </span>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <Truck size={11} /> ~{Math.round((v.estimated_fulfilment_minutes || 300) / 60)}h fulfilment
+                          <Truck size={11} /> {(() => {
+                            const mins = Number(v.estimated_fulfilment_minutes) || 300;
+                            return mins >= 120 ? `~${Math.round(mins / 60)}h fulfilment` : `~${Math.round(mins)}m fulfilment`;
+                          })()}
                         </span>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: '#166534' }}>
                           <ShieldCheck size={11} /> Verified

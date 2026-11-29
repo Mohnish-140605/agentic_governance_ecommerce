@@ -6,8 +6,8 @@ Supports both structured PDF tables and semi-structured text blocks.
 """
 
 import io
-import hashlib
 import re
+import hashlib
 from typing import List, Dict, Any, Optional
 
 try:
@@ -128,10 +128,25 @@ def _extract_from_tables(pdf_bytes: bytes) -> List[Dict[str, Any]]:
                     cat_idx = None
                     stock_idx = None
                     specs_idx = None
+                    canonical_idx = None
 
                     for i, h in enumerate(headers):
-                        if any(k in h for k in ["sku", "item id", "product id", "code", "barcode"]):
+                        if "merchant id" in h or "seller id" in h or "vendor id" in h:
+                            continue
+                        if h in {"merchant name", "seller name", "merchant", "seller"}:
+                            continue
+                        if "image" in h or "photo" in h or "shipping" in h or "delivery" in h or "warranty" in h or "return" in h:
+                            continue
+                        if "product id" in h and "offer" not in h:
+                            canonical_idx = i
+                            if sku_idx is None:
+                                sku_idx = i
+                        elif any(k in h for k in ["sku", "offer id", "item id", "code", "barcode"]):
                             sku_idx = i
+                        elif "product id" in h:
+                            if sku_idx is None:
+                                sku_idx = i
+                                canonical_idx = i
                         elif any(k in h for k in ["product name", "item name", "product", "title", "description"]) and name_idx is None:
                             name_idx = i
                         elif "name" in h and name_idx is None:
@@ -173,14 +188,31 @@ def _extract_from_tables(pdf_bytes: bytes) -> List[Dict[str, Any]]:
                             
                             custom_sku = row[sku_idx] if sku_idx is not None and len(row) > sku_idx else None
                             sku_id = _product_id(raw_name, custom_sku)
+                            merchant_idx = next((i for i, h in enumerate(headers) if "merchant id" in h or "seller id" in h or "vendor id" in h), None)
+                            canonical_idx = next((i for i, h in enumerate(headers) if "product id" in h and "offer" not in h), canonical_idx)
+                            merchant_name_idx = next((i for i, h in enumerate(headers) if h in {"merchant name", "seller name", "merchant", "seller"}), None)
+                            image_idx = next((i for i, h in enumerate(headers) if "image" in h or "photo" in h), None)
+                            shipping_idx = next((i for i, h in enumerate(headers) if "shipping" in h or "delivery charge" in h), None)
+                            delivery_idx = next((i for i, h in enumerate(headers) if "delivery days" in h or "delivery time" in h or h == "eta"), None)
+                            warranty_idx = next((i for i, h in enumerate(headers) if "warranty" in h), None)
+                            returns_idx = next((i for i, h in enumerate(headers) if "return" in h), None)
+                            canonical_id = (re.sub(r"\s+", "", str(row[canonical_idx] or "")) if canonical_idx is not None and len(row) > canonical_idx else "") or "prod-" + hashlib.sha256(re.sub(r"\s+", " ", raw_name.lower()).encode()).hexdigest()[:16]
                             
                             products.append({
                                 "id": sku_id,
+                                "canonical_product_id": canonical_id,
                                 "name": raw_name,
                                 "price": round(price, 2),
                                 "category": category,
                                 "stock": stock,
                                 "specs": raw_specs,
+                                "merchant_id": re.sub(r"\s+", "", str(row[merchant_idx] or "")) if merchant_idx is not None and len(row) > merchant_idx else "",
+                                "merchant_name": re.sub(r"\s+", " ", str(row[merchant_name_idx] or "")).strip() if merchant_name_idx is not None and len(row) > merchant_name_idx else "",
+                                "image": str(row[image_idx] or "").strip() if image_idx is not None and len(row) > image_idx else "",
+                                "shipping_charge": _clean_price(row[shipping_idx]) if shipping_idx is not None and len(row) > shipping_idx else None,
+                                "estimated_delivery": str(row[delivery_idx] or "").strip() if delivery_idx is not None and len(row) > delivery_idx else "",
+                                "warranty": str(row[warranty_idx] or "").strip() if warranty_idx is not None and len(row) > warranty_idx else "",
+                                "return_policy": str(row[returns_idx] or "").strip() if returns_idx is not None and len(row) > returns_idx else "",
                                 "badge": "PDF Catalog Verified",
                                 "status": "Verified & Active"
                             })
@@ -221,6 +253,30 @@ def _extract_from_text(pdf_bytes: bytes) -> List[Dict[str, Any]]:
 
     products: List[Dict[str, Any]] = []
     lines = [line.strip() for line in full_text.splitlines() if line.strip()]
+
+    machine_products = []
+    for line in lines:
+        if not line.startswith("OFFER_ROW|"):
+            continue
+        fields = line.split("|", 15)
+        if len(fields) < 16:
+            continue
+        _, offer_id, canonical_id, name, merchant_id, merchant_name, brand, category, price, stock, specs, shipping, delivery, warranty, return_policy, image = fields
+        parsed_price = _clean_price(price)
+        if not name.strip() or not parsed_price:
+            continue
+        machine_products.append({
+            "id": _product_id(name, offer_id), "canonical_product_id": canonical_id.strip(),
+            "name": name.strip(), "price": parsed_price, "category": category.strip(),
+            "stock": _clean_stock(stock), "specs": specs.strip(),
+            "merchant_id": merchant_id.strip(), "merchant_name": merchant_name.strip(),
+            "brand": brand.strip(), "image": image.strip(),
+            "shipping_charge": _clean_price(shipping), "estimated_delivery": delivery.strip(),
+            "warranty": warranty.strip(), "return_policy": return_policy.strip(),
+            "badge": "PDF Catalog Verified", "status": "Verified & Active",
+        })
+    if machine_products:
+        return machine_products
 
     # Pattern A: Structured key-value blocks
     # e.g.,
@@ -338,21 +394,22 @@ def parse_pdf_catalog(pdf_bytes: bytes) -> List[Dict[str, Any]]:
     """
     results = _extract_from_tables(pdf_bytes)
     
-    if not results or len(results) < 2:
-        text_results = _extract_from_text(pdf_bytes)
-        # Combine or prefer text results if more were found
-        if len(text_results) > len(results):
-            results = text_results
-        elif not results and text_results:
-            results = text_results
+    # Text extraction also reads the machine-readable appendix in generated
+    # bulk catalogs and can recover offers lost at visual page boundaries.
+    text_results = _extract_from_text(pdf_bytes)
+    if len(text_results) > len(results):
+        results = text_results
 
-    # Deduplicate by normalized name
+    # Multiple merchants may offer the same canonical product. Deduplicate
+    # repeated rows only within one seller so their independent offers survive.
     seen_names = set()
     deduped: List[Dict[str, Any]] = []
     for p in results:
         norm = re.sub(r'\s+', ' ', p["name"].strip().lower())
-        if norm not in seen_names:
-            seen_names.add(norm)
+        seller = re.sub(r'\s+', '', str(p.get("merchant_id") or p.get("merchant_name") or "").strip().lower())
+        dedupe_key = (norm, seller)
+        if dedupe_key not in seen_names:
+            seen_names.add(dedupe_key)
             deduped.append(p)
             
     return deduped

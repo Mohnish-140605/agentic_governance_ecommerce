@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Search,
   ChevronLeft,
@@ -11,8 +11,15 @@ const STATUS_CONFIG = {
   unknown: { label: 'Unknown', variant: 'review' },
   placed: { label: 'Placed', variant: 'placed' },
   dispatched: { label: 'Dispatched', variant: 'placed' },
+  delivered: { label: 'Delivered', variant: 'placed' },
+  allocated: { label: 'Awaiting vendor', variant: 'review' },
+  acknowledged: { label: 'Acknowledged', variant: 'review' },
+  accepted: { label: 'Accepted', variant: 'review' },
+  preparing: { label: 'Preparing', variant: 'review' },
+  rejected: { label: 'Declined', variant: 'failed' },
+  cancelled: { label: 'Cancelled', variant: 'failed' },
   needs_ok: { label: 'Pending', variant: 'review' },
-  failed: { label: 'Cancelled', variant: 'failed' },
+  failed: { label: 'Not placed', variant: 'failed' },
   review: { label: 'In Review', variant: 'review' }
 };
 
@@ -27,20 +34,28 @@ export default function TransactionsTable({ orders = [], isAvailable = true, onV
   const [statusFilter, setStatusFilter] = useState('all');
   const [governanceFilter, setGovernanceFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
+  const [selectedOrder, setSelectedOrder] = useState(null);
   const itemsPerPage = 8;
 
+  useEffect(() => setCurrentPage(1), [searchQuery, statusFilter, governanceFilter]);
+
+  const visibleOrders = orders.filter((order) => !order.is_legacy_seller_order);
+
+  const governanceStatus = (status) => {
+    if (status === 'needs_ok') return 'pending';
+    if (['failed', 'rejected', 'cancelled'].includes(status)) return 'blocked';
+    return 'approved';
+  };
+
   // Filter orders
-  const filteredOrders = orders.filter(order => {
+  const filteredOrders = visibleOrders.filter(order => {
     const matchesSearch = searchQuery === '' || 
       order.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
       order.item?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       order.merchant?.toLowerCase().includes(searchQuery.toLowerCase());
     
     const matchesStatus = statusFilter === 'all' || order.status === statusFilter;
-    const matchesGovernance = governanceFilter === 'all' || 
-      (order.status === 'placed' && governanceFilter === 'approved') ||
-      (order.status === 'needs_ok' && governanceFilter === 'pending') ||
-      (order.status === 'failed' && governanceFilter === 'blocked');
+    const matchesGovernance = governanceFilter === 'all' || governanceStatus(order.status) === governanceFilter;
     
     return matchesSearch && matchesStatus && matchesGovernance;
   });
@@ -126,10 +141,17 @@ export default function TransactionsTable({ orders = [], isAvailable = true, onV
             }}
           >
             <option value="all">All Status</option>
+            <option value="allocated">Awaiting vendor</option>
+            <option value="acknowledged">Acknowledged</option>
+            <option value="accepted">Accepted</option>
+            <option value="preparing">Preparing</option>
             <option value="placed">Placed</option>
             <option value="dispatched">Dispatched</option>
-            <option value="needs_ok">Pending</option>
-            <option value="failed">Cancelled</option>
+            <option value="delivered">Delivered</option>
+            <option value="needs_ok">Needs approval</option>
+            <option value="rejected">Declined</option>
+            <option value="cancelled">Cancelled</option>
+            <option value="failed">Not placed</option>
           </select>
 
           {/* Governance Filter */}
@@ -192,9 +214,8 @@ export default function TransactionsTable({ orders = [], isAvailable = true, onV
             {paginatedOrders.length > 0 ? (
               paginatedOrders.map((order) => {
                 const statusConfig = STATUS_CONFIG[order.status] || STATUS_CONFIG.unknown;
-                const governanceStatus = ['placed', 'dispatched'].includes(order.status) ? 'approved' :
-                  order.status === 'needs_ok' ? 'pending' : 'blocked';
-                const governanceConfig = GOVERNANCE_CONFIG[governanceStatus];
+                const decisionStatus = governanceStatus(order.status);
+                const governanceConfig = GOVERNANCE_CONFIG[decisionStatus];
 
                 return (
                   <tr
@@ -221,7 +242,7 @@ export default function TransactionsTable({ orders = [], isAvailable = true, onV
                       {formatDate(order.timestamp)}
                     </td>
                     <td style={{ padding: '14px 16px', textAlign: 'right', fontWeight: 700, color: 'var(--ink)' }}>
-                      {order.price == null ? '—' : `₹${Number(order.price).toLocaleString('en-IN')}`}
+                      {order.price == null ? 'N/A' : `INR ${Number(order.price).toLocaleString('en-IN')}`}
                     </td>
                     <td style={{ padding: '14px 16px', textAlign: 'center' }}>
                       <Badge variant={statusConfig.variant} size="sm">
@@ -235,7 +256,7 @@ export default function TransactionsTable({ orders = [], isAvailable = true, onV
                     </td>
                     <td style={{ padding: '14px 16px', textAlign: 'center' }}>
                       <button
-                        onClick={() => onViewOrder && onViewOrder(order)}
+                        onClick={() => { setSelectedOrder(order); onViewOrder?.(order); }}
                         style={{
                           padding: '6px 10px',
                           backgroundColor: 'transparent',
@@ -266,9 +287,11 @@ export default function TransactionsTable({ orders = [], isAvailable = true, onV
                   color: 'var(--ink-muted)',
                   fontSize: '14px'
                 }}>
-                  {isAvailable
-                    ? 'No orders found matching your filters.'
-                    : 'Order data is unavailable from the backend.'}
+                  {!isAvailable
+                    ? 'Order data is unavailable from the backend.'
+                    : visibleOrders.length === 0
+                      ? 'No vendor-allocated orders yet. Older catalog-linked orders remain visible in Store order activity.'
+                      : 'No orders match these filters. Try All Status or clear the search.'}
                 </td>
               </tr>
             )}
@@ -335,6 +358,20 @@ export default function TransactionsTable({ orders = [], isAvailable = true, onV
               <ChevronRight size={14} />
             </button>
           </div>
+        </div>
+      )}
+
+      {selectedOrder && (
+        <div role="presentation" onClick={() => setSelectedOrder(null)} style={{ position: 'fixed', inset: 0, zIndex: 120, background: 'rgba(27, 27, 24, 0.45)', display: 'grid', placeItems: 'center', padding: '20px' }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="transaction-detail-title" onClick={(event) => event.stopPropagation()} style={{ width: 'min(100%, 560px)', background: '#FFFFFF', border: '1px solid var(--border-cream)', borderRadius: '18px', padding: '24px', boxShadow: 'var(--shadow-warm-md)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', marginBottom: '18px' }}>
+              <div><p style={{ color: 'var(--forest-green)', fontSize: '11px', fontWeight: 700, textTransform: 'uppercase' }}>Order details</p><h3 id="transaction-detail-title" style={{ fontFamily: 'var(--font-serif)', fontSize: '22px', marginTop: '4px' }}>{selectedOrder.item}</h3></div>
+              <button type="button" onClick={() => setSelectedOrder(null)} className="pill-button-secondary">Close</button>
+            </div>
+            <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '14px', margin: 0 }}>
+              {[['Order ID', selectedOrder.id], ['Seller', selectedOrder.merchant || 'Not recorded'], ['Placed', selectedOrder.timestamp || 'Time unavailable'], ['Amount', selectedOrder.price == null ? 'Not recorded' : `INR ${Number(selectedOrder.price).toLocaleString('en-IN')}`], ['Status', STATUS_CONFIG[selectedOrder.status]?.label || selectedOrder.status], ['Governance', GOVERNANCE_CONFIG[governanceStatus(selectedOrder.status)]?.label || 'Recorded']].map(([label, value]) => <div key={label}><dt style={{ fontSize: '11px', color: 'var(--ink-muted)', marginBottom: '4px' }}>{label}</dt><dd style={{ margin: 0, color: 'var(--ink)', fontWeight: 600, overflowWrap: 'anywhere' }}>{value}</dd></div>)}
+            </dl>
+          </section>
         </div>
       )}
     </div>

@@ -417,20 +417,34 @@ def mark_delivered(order_id: str, actor: str = "system") -> Dict[str, Any]:
 
 
 def list_vendor_orders(vendor_id: str) -> Dict[str, Any]:
-    """All orders allocated to a vendor, with SLA status (merchant inbox)."""
+    """Orders allocated to a vendor plus legacy orders tied to its catalog sellers."""
     from ..models.database import db
     all_orders = db.get_orders()
+    seller_names = {
+        str(listing.get("merchant") or "").strip().casefold()
+        for listing in db.get_listings()
+        if listing.get("vendor_id") == vendor_id and listing.get("merchant")
+    }
     result = []
     for o in all_orders:
         alloc = store.get_allocation(o["id"])
-        if alloc and alloc["vendor_id"] == vendor_id:
+        is_allocated_here = bool(alloc and alloc["vendor_id"] == vendor_id)
+        is_legacy_seller_order = not alloc and (
+            o.get("vendor_id") == vendor_id
+            or str(o.get("merchant") or "").strip().casefold() in seller_names
+        )
+        if is_allocated_here or is_legacy_seller_order:
             slas = store.get_sla_instances(order_id=o["id"])
+            price_paise = (alloc or {}).get("price_paise") or o.get("price_paise")
+            if price_paise is None and o.get("price") is not None:
+                price_paise = round(float(o["price"]) * 100)
             result.append({
                 **o,
-                "allocation": alloc,
-                "price_paise": alloc.get("price_paise"),
-                "distance_km": alloc.get("distance_km"),
+                "allocation": alloc if is_allocated_here else None,
+                "price_paise": price_paise,
+                "distance_km": alloc.get("distance_km") if is_allocated_here else o.get("distance_km"),
                 "sla_instances": slas,
                 "sla_at_risk": any(s["status"] in ("AT_RISK", "BREACHED") for s in slas),
+                "is_legacy_seller_order": is_legacy_seller_order,
             })
     return {"vendor_id": vendor_id, "orders": result}

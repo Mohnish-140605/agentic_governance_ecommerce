@@ -111,10 +111,13 @@ export default function CustomerPortal({
 
         {activeScreen === 'needs_ok' && (
           <Screen3_NeedsOK
+            orders={orders}
             onApproveOrder={onApproveOrder}
             onRejectOrder={onRejectOrder}
             onShowToast={showToast}
             onNavigateToScreen={setActiveScreen}
+            currentUser={currentUser}
+            rules={rules}
           />
         )}
 

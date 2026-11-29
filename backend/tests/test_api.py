@@ -364,7 +364,10 @@ def test_delivery_estimate_and_status_update():
 
 
 def test_vendor_revenue_dashboard():
-    rev_res = client.get("/api/vendor/VEN-BLR-001/revenue")
+    rev_res = client.get(
+        "/api/vendor/VEN-BLR-001/revenue",
+        headers={"X-Cairn-Vendor-Id": "VEN-BLR-001"},
+    )
     assert rev_res.status_code == 200
     body = rev_res.json()
     assert body["vendor_id"] == "VEN-BLR-001"

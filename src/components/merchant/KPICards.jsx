@@ -25,7 +25,7 @@ const KPI_CONFIG = [
   },
   {
     id: 'cancelled',
-    label: 'Cancelled Orders',
+    label: 'Cancelled / Not Placed',
     icon: XCircle,
     iconBg: 'var(--coral-light)',
     iconColor: 'var(--coral)',
@@ -33,7 +33,7 @@ const KPI_CONFIG = [
   },
   {
     id: 'revenue',
-    label: 'Recorded Order Value',
+    label: 'All-time Order Value',
     icon: DollarSign,
     iconBg: 'var(--forest-green-light)',
     iconColor: 'var(--forest-green)',
@@ -47,7 +47,7 @@ export default function KPICards({ metrics = null, ordersUnavailable = false, li
       display: 'grid',
       gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))',
       gap: '16px',
-      marginBottom: '24px'
+      marginBottom: '20px'
     }}>
       {KPI_CONFIG.map((kpi) => {
         const Icon = kpi.icon;
@@ -92,8 +92,8 @@ export default function KPICards({ metrics = null, ordersUnavailable = false, li
               lineHeight: 1.2
             }}>
               {kpi.id === 'revenue' && value != null
-                ? `₹${Number(value).toLocaleString('en-IN')}`
-                : value ?? '—'}
+                ? `INR ${Number(value).toLocaleString('en-IN')}`
+                : value ?? 'N/A'}
             </div>
             <div style={{
               fontSize: '11px',
@@ -103,8 +103,8 @@ export default function KPICards({ metrics = null, ordersUnavailable = false, li
               {isUnavailable
                 ? 'Backend data unavailable'
                 : kpi.id === 'revenue'
-                  ? 'Placed or dispatched order prices; not settlement data'
-                  : 'From backend records'}
+                  ? 'Assigned orders, including in progress; not settlement data'
+                  : 'From this seller backend records'}
             </div>
           </div>
         );

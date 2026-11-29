@@ -48,7 +48,7 @@ export default function GovernanceOverview({ stats = [], decisions = [] }) {
           Proposal decisions
         </h3>
         <p style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>
-          Evaluations and recent outcomes from the audit ledger
+          Platform-wide evaluations from the shared audit ledger; these are not this seller's order totals.
         </p>
       </header>
 

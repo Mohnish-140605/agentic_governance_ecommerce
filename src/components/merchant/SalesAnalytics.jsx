@@ -24,12 +24,20 @@ function SalesChart({ data, height = 200 }) {
     );
   }
 
-  const maxValue = Math.max(...data.map(d => d.value));
-  const minValue = Math.min(...data.map(d => d.value));
-  const range = maxValue - minValue || 1;
+  if (data.every((point) => point.value === 0)) {
+    return (
+      <div style={{ height, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-muted)', fontSize: '13px', borderRadius: '12px', background: 'var(--bg-cream-subtle)' }}>
+        No recorded order value in this period.
+      </div>
+    );
+  }
 
-  const width = 600;
-  const padding = { top: 20, right: 20, bottom: 30, left: 40 };
+  const maxValue = Math.max(...data.map(d => d.value), 0);
+  const minValue = 0;
+  const range = maxValue || 1;
+
+  const width = 800;
+  const padding = { top: 20, right: 20, bottom: 30, left: 52 };
   const chartWidth = width - padding.left - padding.right;
   const chartHeight = height - padding.top - padding.bottom;
 
@@ -76,7 +84,7 @@ function SalesChart({ data, height = 200 }) {
                 fontSize="10"
                 fill="var(--ink-muted)"
               >
-                {value >= 1000 ? `${(value / 1000).toFixed(0)}k` : value.toFixed(0)}
+                {value >= 100000 ? `${(value / 100000).toFixed(value % 100000 ? 1 : 0)}L` : value >= 1000 ? `${(value / 1000).toFixed(value % 1000 ? 1 : 0)}k` : value.toFixed(0)}
               </text>
             </g>
           );
@@ -131,7 +139,7 @@ function SalesChart({ data, height = 200 }) {
                   fill="#FFFFFF"
                   fontWeight="600"
                 >
-                  ₹{p.value.toLocaleString('en-IN')}
+                  INR {p.value.toLocaleString('en-IN')}
                 </text>
               </g>
             )}
@@ -139,7 +147,7 @@ function SalesChart({ data, height = 200 }) {
         ))}
 
         {/* X-axis labels */}
-        {points.filter((_, i) => i % Math.ceil(points.length / 6) === 0).map((p, i) => (
+        {points.filter((_, i) => i % Math.max(1, Math.ceil(points.length / 6)) === 0).map((p, i) => (
           <text
             key={i}
             x={p.x}
@@ -170,40 +178,55 @@ export default function SalesAnalytics({ salesData = [] }) {
 
   const dateOptions = ['Last 7 days', 'Last 30 days', 'Last 90 days', 'This year'];
   const currentDate = new Date(now);
-  const cutoff = dateRange === 'This year'
-    ? new Date(currentDate.getFullYear(), 0, 1)
-    : new Date(now - Number(dateRange.match(/\d+/)?.[0] || 30) * 24 * 60 * 60 * 1000);
-  const filteredSales = (Array.isArray(salesData) ? salesData : []).filter((sale) =>
-    Number.isFinite(sale.timestamp) && sale.timestamp >= cutoff.getTime() && sale.timestamp <= now
-  );
-  const buckets = new Map();
-  filteredSales.forEach((sale) => {
-    const date = new Date(sale.timestamp);
+  const numberOfDays = dateRange === 'This year'
+    ? Math.ceil((currentDate - new Date(currentDate.getFullYear(), 0, 1)) / 86400000) + 1
+    : Number(dateRange.match(/\d+/)?.[0] || 30);
+  const startDate = new Date(now);
+  startDate.setHours(0, 0, 0, 0);
+  startDate.setDate(startDate.getDate() - numberOfDays + 1);
+  const bucketByDay = dateRange === 'Last 7 days';
+  const dates = [];
+  for (let i = 0; i < numberOfDays; i += 1) {
+    const date = new Date(startDate);
+    date.setDate(date.getDate() + i);
+    if (!bucketByDay) date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    if (!dates.some((entry) => entry.key === key)) dates.push({ key, date });
+  }
+  const buckets = new Map(dates.map(({ key }) => [key, 0]));
+  (Array.isArray(salesData) ? salesData : []).forEach((sale) => {
+    const timestamp = Number(sale.timestamp);
+    const value = Number(sale.value);
+    if (!Number.isFinite(timestamp) || !Number.isFinite(value) || timestamp < startDate.getTime() || timestamp > now) return;
+    const date = new Date(timestamp);
     date.setHours(0, 0, 0, 0);
-    if (dateRange !== 'Last 7 days') {
-      date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
-    }
-    const key = date.toISOString().slice(0, 10);
-    buckets.set(key, (buckets.get(key) || 0) + sale.value);
+    if (!bucketByDay) date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    if (buckets.has(key)) buckets.set(key, buckets.get(key) + value);
   });
-  const data = [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({
-    label: new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
-    value
+  const data = dates.map(({ key, date }) => ({
+    label: bucketByDay || dates.length <= 6
+      ? date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+      : `Week of ${date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`,
+    value: buckets.get(key) || 0
   }));
-  const totalSales = data.reduce((sum, d) => sum + d.value, 0);
-  const avgSales = data.length ? totalSales / data.length : null;
-  const maxSales = data.length ? Math.max(...data.map(d => d.value)) : null;
-  const midpoint = Math.ceil(data.length / 2);
-  const previousAverage = midpoint > 0
-    ? data.slice(0, midpoint).reduce((sum, point) => sum + point.value, 0) / midpoint
-    : 0;
+  const totalSales = (Array.isArray(salesData) ? salesData : []).reduce((sum, sale) => {
+    const timestamp = Number(sale.timestamp);
+    return Number.isFinite(timestamp) && timestamp >= startDate.getTime() && timestamp <= now
+      ? sum + (Number(sale.value) || 0)
+      : sum;
+  }, 0);
+  const completedDays = Math.max(1, Math.min(numberOfDays, Math.floor((now - startDate.getTime()) / 86400000) + 1));
+  const avgSales = totalSales / completedDays;
+  const maxSales = data.length ? Math.max(...data.map(d => d.value)) : 0;
+  const midpoint = Math.floor(data.length / 2);
+  const previous = data.slice(0, midpoint);
   const recent = data.slice(midpoint);
-  const recentAverage = recent.length
-    ? recent.reduce((sum, point) => sum + point.value, 0) / recent.length
-    : 0;
-  const growth = recent.length && previousAverage > 0
+  const previousAverage = previous.length ? previous.reduce((sum, point) => sum + point.value, 0) / previous.length : 0;
+  const recentAverage = recent.length ? recent.reduce((sum, point) => sum + point.value, 0) / recent.length : 0;
+  const growth = previous.length && previousAverage > 0
     ? `${recentAverage >= previousAverage ? '+' : ''}${((recentAverage - previousAverage) / previousAverage * 100).toFixed(1)}%`
-    : '—';
+    : 'N/A';
 
   return (
     <div style={{
@@ -229,10 +252,10 @@ export default function SalesAnalytics({ salesData = [] }) {
             color: 'var(--ink)',
             marginBottom: '4px'
           }}>
-            Sales Analytics
+            Order Analytics
           </h3>
           <p style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>
-            Revenue performance over time
+            Recorded order value over time
           </p>
         </div>
 
@@ -310,26 +333,26 @@ export default function SalesAnalytics({ salesData = [] }) {
       }}>
         <div>
           <div style={{ fontSize: '11px', color: 'var(--ink-muted)', marginBottom: '4px' }}>
-            Total Sales
+            Recorded Order Value
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ink)' }}>
-            ₹{totalSales.toLocaleString('en-IN')}
+            INR {totalSales.toLocaleString('en-IN')}
           </div>
         </div>
         <div>
           <div style={{ fontSize: '11px', color: 'var(--ink-muted)', marginBottom: '4px' }}>
-            Average
+            Daily Average
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ink)' }}>
-            {avgSales == null ? '—' : `₹${avgSales.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`}
+            {avgSales == null ? 'N/A' : `INR ${avgSales.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`}
           </div>
         </div>
         <div>
           <div style={{ fontSize: '11px', color: 'var(--ink-muted)', marginBottom: '4px' }}>
-            Peak
+            Peak Period
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ink)' }}>
-            {maxSales == null ? '—' : `₹${maxSales.toLocaleString('en-IN')}`}
+            {maxSales == null ? 'N/A' : `INR ${maxSales.toLocaleString('en-IN')}`}
           </div>
         </div>
         <div>

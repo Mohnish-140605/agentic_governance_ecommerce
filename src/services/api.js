@@ -65,6 +65,9 @@ export async function searchOnlineProducts(query, limit = 6, filters = {}) {
   if (filters.maxPrice != null) params.set('max_price', filters.maxPrice);
   if (filters.sort) params.set('sort', filters.sort);
   if (filters.inStockOnly) params.set('in_stock_only', 'true');
+  if (filters.merchant) params.set('merchant', filters.merchant);
+  if (filters.brand) params.set('brand', filters.brand);
+  if (filters.minRating != null) params.set('min_rating', filters.minRating);
   const data = await _fetch(`/api/products/search?${params}`, {}, 4000);
   return data?.results || [];
 }
@@ -139,8 +142,9 @@ export async function dispatchOrder(orderId) {
 }
 
 // ── Listings ──────────────────────────────────────────────────────────────
-export async function fetchListings() {
-  return _fetch('/api/listings', {}, 2000);
+export async function fetchListings(vendorId = '') {
+  const path = vendorId ? `/api/listings?vendor_id=${encodeURIComponent(vendorId)}` : '/api/listings';
+  return _fetch(path, {}, 2000);
 }
 
 export async function createListing(listing) {
@@ -279,7 +283,7 @@ export async function verifyReceipt(receipt) {
 // ── Merchant PDF Catalog Ingestion ─────────────────────────────────────────
 export async function uploadMerchantCatalog(file, vendorId = '', merchantName = '') {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 25000); // 25s timeout for PDF upload & parsing
+  const timer = setTimeout(() => ctrl.abort(), 120000); // Bulk catalog governance and PDF parsing can take longer.
   try {
     const formData = new FormData();
     formData.append('file', file);
@@ -375,6 +379,8 @@ export async function clearCart(userId) {
 
 // ── Vendor Revenue Dashboard ───────────────────────────────────────────────
 export async function fetchVendorRevenue(vendorId) {
-  return _fetch(`/api/vendor/${encodeURIComponent(vendorId)}/revenue`, {}, 3000);
+  return _fetch(`/api/vendor/${encodeURIComponent(vendorId)}/revenue`, {
+    headers: vendorHeaders(vendorId),
+  }, 5000, true);
 }
 

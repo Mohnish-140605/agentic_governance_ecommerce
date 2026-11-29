@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   CheckCircle2, 
   Clock, 
@@ -11,7 +11,7 @@ import {
   PackageCheck
 } from 'lucide-react';
 import TrustReceipt from '../components/TrustReceipt';
-import { updateDeliveryStatus } from '../services/api';
+import { fetchOrderReceipt, updateDeliveryStatus } from '../services/api';
 
 const ORDER_STATUS_LABELS = {
   allocated: 'Awaiting vendor',
@@ -27,7 +27,7 @@ const ORDER_STATUS_LABELS = {
   failed: 'Not placed'
 };
 
-const ACTIVE_ORDER_STATUSES = ['allocated', 'acknowledged', 'accepted', 'preparing'];
+const ACTIVE_ORDER_STATUSES = ['needs_ok', 'allocated', 'acknowledged', 'accepted', 'preparing'];
 
 const TIMELINE_STEPS = [
   { key: 'placed', label: 'Placed' },
@@ -153,10 +153,32 @@ export default function Screen5_Orders({
   onNavigateToScreen,
   onShowToast,
   currentUser: _currentUser,
-  currentLocation: _currentLocation
+  currentLocation: _currentLocation,
+  ordersAvailable = true
 }) {
   const [activeTab, setActiveTab] = useState('all');
-  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [selectedOrderId, setSelectedOrderId] = useState(null);
+  const [receipt, setReceipt] = useState(null);
+  const [receiptError, setReceiptError] = useState('');
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const selectedOrder = orders.find((order) => String(order.id) === String(selectedOrderId)) || null;
+
+  useEffect(() => {
+    if (!selectedOrderId) {
+      setReceipt(null);
+      setReceiptError('');
+      return undefined;
+    }
+    let active = true;
+    setReceipt(null);
+    setReceiptError('');
+    setReceiptLoading(true);
+    fetchOrderReceipt(selectedOrderId)
+      .then((record) => { if (active) setReceipt(record); })
+      .catch(() => { if (active) setReceiptError('The signed receipt is unavailable. Showing the order record instead.'); })
+      .finally(() => { if (active) setReceiptLoading(false); });
+    return () => { active = false; };
+  }, [selectedOrderId]);
   const [updatingOrderId, setUpdatingOrderId] = useState(null);
 
   const handleConfirmDelivery = async (e, order) => {
@@ -176,12 +198,19 @@ export default function Screen5_Orders({
   const filteredOrders = orders.filter((order) => {
     if (activeTab === 'all') return true;
     if (activeTab === 'active') return ACTIVE_ORDER_STATUSES.includes(order.status);
+    if (activeTab === 'failed') return ['failed', 'rejected', 'cancelled'].includes(order.status);
     return order.status === activeTab;
   });
+  const activeCount = orders.filter((order) => ['needs_ok', 'allocated', 'acknowledged', 'accepted', 'preparing'].includes(order.status)).length;
+  const recordedValue = orders
+    .filter((order) => ['placed', 'allocated', 'acknowledged', 'accepted', 'preparing', 'dispatched', 'delivered'].includes(order.status))
+    .reduce((total, order) => total + (Number(order.price) || 0), 0);
+  const deliveredCount = orders.filter((order) => order.status === 'delivered').length;
 
   const getCount = (status) => {
     if (status === 'all') return orders.length;
     if (status === 'active') return orders.filter((order) => ACTIVE_ORDER_STATUSES.includes(order.status)).length;
+    if (status === 'failed') return orders.filter((order) => ['failed', 'rejected', 'cancelled'].includes(order.status)).length;
     return orders.filter(o => o.status === status).length;
   };
 
@@ -232,6 +261,23 @@ export default function Screen5_Orders({
           </div>
         </div>
 
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: '12px', marginBottom: '24px' }}>
+          {[
+            { label: 'My recorded orders', value: ordersAvailable ? orders.length : 'Loading' },
+            { label: 'In progress', value: ordersAvailable ? activeCount : 'Loading' },
+            { label: 'Delivered', value: ordersAvailable ? deliveredCount : 'Loading' },
+            { label: 'All-time order value', value: ordersAvailable ? `INR ${recordedValue.toLocaleString('en-IN')}` : 'Loading' }
+          ].map((metric) => (
+            <div key={metric.label} style={{ background: '#FFFFFF', border: '1px solid var(--border-cream)', borderRadius: '14px', padding: '14px 16px' }}>
+              <div style={{ fontSize: '11px', color: 'var(--ink-muted)', marginBottom: '5px' }}>{metric.label}</div>
+              <strong style={{ fontSize: '20px', color: 'var(--ink)' }}>{metric.value}</strong>
+            </div>
+          ))}
+        </div>
+        <p style={{ fontSize: '12px', color: 'var(--ink-muted)', margin: '-12px 0 22px' }}>
+          {ordersAvailable ? 'Based on your Cairn order records; excludes failed and cancelled orders. This is order value, not payment settlement.' : 'Buyer order data is connecting. Metrics will appear when your order records load.'}
+        </p>
+
         {/* Filter Tabs */}
         <div style={{
           display: 'flex',
@@ -249,7 +295,7 @@ export default function Screen5_Orders({
             { id: 'dispatched', label: 'On the way' },
             { id: 'delivered', label: 'Delivered' },
             { id: 'placed', label: 'Placed' },
-            { id: 'failed', label: 'Not placed' }
+            { id: 'failed', label: 'Cancelled / not placed' }
           ].map((tab) => {
             const count = getCount(tab.id);
             const isActive = activeTab === tab.id;
@@ -298,8 +344,8 @@ export default function Screen5_Orders({
               textAlign: 'center'
             }}>
               <FileCheck size={36} color="var(--ink-muted)" style={{ margin: '0 auto 12px' }} />
-              <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '20px', marginBottom: '6px' }}>No orders in this view</h3>
-              <p style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>All clear under your active shopping profile.</p>
+              <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '20px', marginBottom: '6px' }}>{ordersAvailable ? 'No orders in this view' : 'Connecting your order records'}</h3>
+              <p style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>{ordersAvailable ? 'All clear under your active shopping profile.' : 'Your activity summary and order history will appear when the buyer data loads.'}</p>
             </div>
           ) : (
             filteredOrders.map((order) => (
@@ -313,7 +359,7 @@ export default function Screen5_Orders({
                   alignItems: 'center',
                   cursor: 'pointer'
                 }}
-                onClick={() => setSelectedOrder(order)}
+                onClick={() => setSelectedOrderId(order.id)}
               >
                 {/* Left: Product photo & Basic info */}
                 <div style={{ display: 'flex', gap: '18px', alignItems: 'center' }}>
@@ -356,7 +402,7 @@ export default function Screen5_Orders({
                     </div>
 
                     <div style={{ fontSize: '17px', fontWeight: 700, color: 'var(--ink)' }}>
-                      {order.price == null ? 'Price unavailable' : `₹${Number(order.price).toLocaleString('en-IN')}`}
+                      {order.price == null ? 'Price unavailable' : `INR ${Number(order.price).toLocaleString('en-IN')}`}
                     </div>
                   </div>
                 </div>
@@ -408,7 +454,7 @@ export default function Screen5_Orders({
                     className="pill-button-secondary"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSelectedOrder(order);
+                      setSelectedOrderId(order.id);
                     }}
                     style={{ fontSize: '13.5px' }}
                   >
@@ -458,15 +504,19 @@ export default function Screen5_Orders({
             alignItems: 'center',
             justifyContent: 'center',
             padding: '24px'
-          }} onClick={() => setSelectedOrder(null)}>
-            <div style={{ width: '100%', maxWidth: '700px', position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+          }} onClick={() => setSelectedOrderId(null)}>
+            <div style={{ width: '100%', maxWidth: '700px', maxHeight: '90vh', overflowY: 'auto', position: 'relative' }} onClick={(e) => e.stopPropagation()}>
               <button
-                onClick={() => setSelectedOrder(null)}
+                onClick={() => setSelectedOrderId(null)}
                 style={{
                   position: 'absolute',
-                  top: '-44px',
-                  right: '0',
-                  color: '#FFFFFF',
+                  top: '8px',
+                  right: '8px',
+                  zIndex: 2,
+                  color: 'var(--ink)',
+                  background: '#FFFFFF',
+                  borderRadius: '999px',
+                  padding: '8px 12px',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
@@ -477,18 +527,32 @@ export default function Screen5_Orders({
                 <X size={18} />
               </button>
 
-              <TrustReceipt
-                id={selectedOrder.id}
-                item={selectedOrder.item}
-                price={selectedOrder.price}
-                status={selectedOrder.status}
-                authorizedAt={selectedOrder.timestamp}
-                paymentChannel={selectedOrder.paymentChannel}
-                destination={selectedOrder.destination}
-                sha256={selectedOrder.sha256}
-                stamps={selectedOrder.stamps}
-                onShowToast={onShowToast}
-              />
+              {receiptLoading ? (
+                <div style={{ background: '#FFFFFF', borderRadius: '16px', padding: '32px', textAlign: 'center' }}>Loading trust receipt for #{selectedOrder.id}...</div>
+              ) : (
+                <>
+                  {receiptError && <div role="status" style={{ background: '#FFFBEB', color: '#92400E', borderRadius: '10px', padding: '12px 16px', marginBottom: '12px' }}>{receiptError}</div>}
+                  <TrustReceipt
+                    id={selectedOrder.id}
+                    item={receipt?.order?.product_name || selectedOrder.item}
+                    price={receipt?.order?.price ?? selectedOrder.price}
+                    status={receipt?.order?.status || selectedOrder.status}
+                    authorizedAt={selectedOrder.timestamp}
+                    paymentChannel={receipt?.order?.payment_status || selectedOrder.paymentChannel}
+                    destination={receipt?.order?.destination || selectedOrder.destination}
+                    sha256={receipt?.signature || receipt?.governance?.audit_hash || selectedOrder.sha256}
+                    stamps={selectedOrder.stamps}
+                    onShowToast={onShowToast}
+                  />
+                  {receipt && (
+                    <div style={{ marginTop: '10px', background: '#FFFFFF', border: '1px solid var(--border-cream)', borderRadius: '12px', padding: '14px 16px', fontSize: '12px', color: 'var(--ink-secondary)', overflowWrap: 'anywhere' }}>
+                      <strong style={{ color: 'var(--forest-green)' }}>Signed receipt | {receipt.signature_algorithm}</strong>
+                      <div>Seller: {receipt.vendor?.store_name || selectedOrder.vendor_name || 'Not assigned'}</div>
+                      <div>Receipt is for order #{receipt.order_id}; the signature identifies this receipt record.</div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           </div>
         )}

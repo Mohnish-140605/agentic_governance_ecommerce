@@ -35,7 +35,8 @@ export default function Header({
   onSwitchRole,
   cartCount = 2,
   pendingApprovalsCount = 1,
-  pendingSellerOrdersCount = 0
+  pendingSellerOrdersCount = 0,
+  notificationsSlot = null
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
@@ -236,6 +237,9 @@ export default function Header({
             )}
           </button>
 
+          {/* Notifications (injected slot) */}
+          {notificationsSlot}
+
           {/* Cart Icon (Customer View) */}
           {dashboardMode === 'customer' && (
             <button
@@ -362,25 +366,56 @@ export default function Header({
                   zIndex: 50
                 }}
               >
-                  <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border-cream-subtle)', marginBottom: '10px' }}>
-                    <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--ink)', marginBottom: '4px' }}>
-                      {currentUser.name}
-                    </div>
-                    <div style={{ fontSize: '12px', color: 'var(--ink-muted)', marginBottom: '6px' }}>
-                      {currentUser.email}
-                    </div>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: '#166534', fontWeight: 600 }}>
-                      <GoogleLogo size={10} />
-                      <span>Google Verified</span>
-                    </div>
+                <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border-cream-subtle)', marginBottom: '10px' }}>
+                  <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--ink)', marginBottom: '4px' }}>
+                    {currentUser.name}
                   </div>
+                  <div style={{ fontSize: '12px', color: 'var(--ink-muted)', marginBottom: '6px' }}>
+                    {currentUser.email}
+                  </div>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: '#166534', fontWeight: 600 }}>
+                    <GoogleLogo size={10} />
+                    <span>Google Verified</span>
+                  </div>
+                </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="header-menu-action"
+                    onClick={() => {
+                      setActiveScreen('rules');
+                      setUserDropdownOpen(false);
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '12px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      fontSize: '13px',
+                      color: 'var(--ink)',
+                      border: 'none',
+                      background: 'none',
+                      borderRadius: '10px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'background 0.15s ease'
+                    }}
+                    onMouseEnter={(e) => e.currentTarget.style.background = 'var(--bg-cream-subtle)'}
+                    onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
+                  >
+                    <User size={15} />
+                    <span>Safeguards & Profile</span>
+                  </button>
+
+                  {dashboardMode === 'customer' && (
                     <button
                       type="button"
                       className="header-menu-action"
+                      aria-current={activeScreen === 'settings' ? 'page' : undefined}
                       onClick={() => {
-                        setActiveScreen('rules');
+                        setActiveScreen('settings');
                         setUserDropdownOpen(false);
                       }}
                       style={{
@@ -392,57 +427,56 @@ export default function Header({
                         fontSize: '13px',
                         color: 'var(--ink)',
                         border: 'none',
-                        background: 'none',
+                        background: activeScreen === 'settings' ? 'var(--bg-cream-subtle)' : 'none',
                         borderRadius: '10px',
                         cursor: 'pointer',
                         textAlign: 'left',
                         transition: 'background 0.15s ease'
                       }}
-                      onMouseEnter={(e) => e.currentTarget.style.background = 'var(--bg-cream-subtle)'}
-                      onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
                     >
-                      <User size={15} />
-                      <span>Safeguards & Profile</span>
+                      <Settings size={15} aria-hidden="true" />
+                      <span>Settings</span>
                     </button>
-
-                    {dashboardMode === 'customer' && (
-                      <button
-                        type="button"
-                        className="header-menu-action"
-                        aria-current={activeScreen === 'settings' ? 'page' : undefined}
-                        onClick={() => {
-                          setActiveScreen('settings');
-                          setUserDropdownOpen(false);
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '12px 14px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '10px',
-                          fontSize: '13px',
-                          color: 'var(--ink)',
-                          border: 'none',
-                          background: activeScreen === 'settings' ? 'var(--bg-cream-subtle)' : 'none',
-                          borderRadius: '10px',
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          transition: 'background 0.15s ease'
-                        }}
-                      >
-                        <Settings size={15} aria-hidden="true" />
-                        <span>Settings</span>
-                      </button>
-                    )}
+                  )}
 
 
 
+                  <button
+                    type="button"
+                    className="header-menu-action"
+                    onClick={() => {
+                      setUserDropdownOpen(false);
+                      onOpenGoogleAuth();
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '12px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      fontSize: '13px',
+                      color: 'var(--ink-secondary)',
+                      border: 'none',
+                      background: 'none',
+                      borderRadius: '10px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'background 0.15s ease'
+                    }}
+                    onMouseEnter={(e) => e.currentTarget.style.background = 'var(--bg-cream-subtle)'}
+                    onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
+                  >
+                    <GoogleLogo size={15} />
+                    <span>Switch Google Account</span>
+                  </button>
+
+                  {onSwitchRole && (
                     <button
                       type="button"
                       className="header-menu-action"
                       onClick={() => {
                         setUserDropdownOpen(false);
-                        onOpenGoogleAuth();
+                        onSwitchRole();
                       }}
                       style={{
                         width: '100%',
@@ -451,56 +485,26 @@ export default function Header({
                         alignItems: 'center',
                         gap: '10px',
                         fontSize: '13px',
-                        color: 'var(--ink-secondary)',
+                        color: '#B91C1C',
+                        fontWeight: 600,
                         border: 'none',
                         background: 'none',
                         borderRadius: '10px',
                         cursor: 'pointer',
                         textAlign: 'left',
+                        borderTop: '1px solid var(--border-cream-subtle)',
+                        marginTop: '8px',
+                        paddingTop: '14px',
                         transition: 'background 0.15s ease'
                       }}
-                      onMouseEnter={(e) => e.currentTarget.style.background = 'var(--bg-cream-subtle)'}
+                      onMouseEnter={(e) => e.currentTarget.style.background = '#FEE2E2'}
                       onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
                     >
-                      <GoogleLogo size={15} />
-                      <span>Switch Google Account</span>
+                      <ArrowLeft size={15} />
+                      <span>Switch Role / Sign Out</span>
                     </button>
-
-                    {onSwitchRole && (
-                      <button
-                        type="button"
-                        className="header-menu-action"
-                        onClick={() => {
-                          setUserDropdownOpen(false);
-                          onSwitchRole();
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '12px 14px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '10px',
-                          fontSize: '13px',
-                          color: '#B91C1C',
-                          fontWeight: 600,
-                          border: 'none',
-                          background: 'none',
-                          borderRadius: '10px',
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          borderTop: '1px solid var(--border-cream-subtle)',
-                          marginTop: '8px',
-                          paddingTop: '14px',
-                          transition: 'background 0.15s ease'
-                        }}
-                        onMouseEnter={(e) => e.currentTarget.style.background = '#FEE2E2'}
-                        onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
-                      >
-                        <ArrowLeft size={15} />
-                        <span>Switch Role / Sign Out</span>
-                      </button>
-                    )}
-                  </div>
+                  )}
+                </div>
               </div>
             </div>
           ) : (
@@ -564,7 +568,7 @@ export default function Header({
         }}>
           {navItems.map((item) => {
             const isActive = activeScreen === item.id;
-            const hasBadge = 
+            const hasBadge =
               (item.badgeKey === 'approvals' && pendingApprovalsCount > 0) ||
               (item.badgeKey === 'sellerOrders' && pendingSellerOrdersCount > 0);
             const badgeCount = item.badgeKey === 'approvals' ? pendingApprovalsCount : pendingSellerOrdersCount;
@@ -628,45 +632,45 @@ export default function Header({
 
       {/* Mobile Drawer */}
       <nav id="mobile-navigation" aria-label="Mobile navigation" hidden={!mobileMenuOpen} style={{
-          padding: '16px 24px 20px',
-          backgroundColor: '#FFFFFF',
-          borderBottom: '1px solid var(--border-cream)',
-          display: mobileMenuOpen ? 'flex' : 'none',
-          flexDirection: 'column',
-          gap: '8px'
-        }}>
+        padding: '16px 24px 20px',
+        backgroundColor: '#FFFFFF',
+        borderBottom: '1px solid var(--border-cream)',
+        display: mobileMenuOpen ? 'flex' : 'none',
+        flexDirection: 'column',
+        gap: '8px'
+      }}>
 
 
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="header-mobile-nav-item"
-              aria-current={activeScreen === item.id ? 'page' : undefined}
-              onClick={() => {
-                setActiveScreen(item.id);
-                setMobileMenuOpen(false);
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '10px 14px',
-                borderRadius: '10px',
-                backgroundColor: activeScreen === item.id ? 'var(--forest-green-light)' : 'transparent',
-                color: activeScreen === item.id ? 'var(--forest-green)' : 'var(--ink)',
-                fontSize: '14px',
-                fontWeight: activeScreen === item.id ? 600 : 500,
-                textAlign: 'left',
-                border: 'none'
-              }}
-            >
-              <div>
-                <div>{item.label}</div>
-                <div style={{ fontSize: '11px', color: 'var(--ink-muted)' }}>{item.subtitle}</div>
-              </div>
-            </button>
-          ))}
+        {navItems.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="header-mobile-nav-item"
+            aria-current={activeScreen === item.id ? 'page' : undefined}
+            onClick={() => {
+              setActiveScreen(item.id);
+              setMobileMenuOpen(false);
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '10px 14px',
+              borderRadius: '10px',
+              backgroundColor: activeScreen === item.id ? 'var(--forest-green-light)' : 'transparent',
+              color: activeScreen === item.id ? 'var(--forest-green)' : 'var(--ink)',
+              fontSize: '14px',
+              fontWeight: activeScreen === item.id ? 600 : 500,
+              textAlign: 'left',
+              border: 'none'
+            }}
+          >
+            <div>
+              <div>{item.label}</div>
+              <div style={{ fontSize: '11px', color: 'var(--ink-muted)' }}>{item.subtitle}</div>
+            </div>
+          </button>
+        ))}
       </nav>
     </header>
   );

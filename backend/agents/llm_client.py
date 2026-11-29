@@ -73,12 +73,14 @@ class LLMClient:
         system_prompt: str,
         num_predict: int = 128,
         temperature: float = 0.2,
+        timeout_seconds: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         Executes inference against local open-weight LLM runtime (Ollama)
         with strict bounded timeout and graceful fallback to satisfy SLA response time.
         """
         t_start = time.perf_counter()
+        effective_timeout = timeout_seconds if timeout_seconds is not None else self.timeout_seconds
         
         payload = {
             "model": self.model_name,
@@ -99,7 +101,7 @@ class LLMClient:
                 data=json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json"}
             )
-            with urllib.request.urlopen(req, timeout=self.timeout_seconds) as response:
+            with urllib.request.urlopen(req, timeout=effective_timeout) as response:
                 data = json.loads(response.read().decode("utf-8"))
             if isinstance(data, dict) and isinstance(data.get("response"), str) and data["response"].strip():
                 latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, RefreshCw } from 'lucide-react';
-import KPICards from '../components/merchant/KPICards';
+import { AlertCircle, ArrowUpRight, Boxes, RefreshCw, ShoppingBag, WalletCards } from 'lucide-react';
 import TransactionsTable from '../components/merchant/TransactionsTable';
 import TopProducts from '../components/merchant/TopProducts';
 import GovernanceOverview from '../components/merchant/GovernanceOverview';
@@ -15,7 +14,7 @@ import {
   fetchAuditLogs,
   fetchGovernanceSummary,
   fetchListings,
-  fetchOrders,
+  fetchVendorOrders,
   fetchSLAMetrics
 } from '../services/api';
 
@@ -26,14 +25,16 @@ const formatTimestamp = (timestamp) => {
   return Number.isNaN(date.getTime()) ? 'Time unavailable' : date.toLocaleString();
 };
 
-const fetchDashboardData = async () => {
-  const [orders, listings, sla, governance, auditLogs] = await Promise.all([
-    fetchOrders(),
-    fetchListings(),
+const fetchDashboardData = async (vendorId) => {
+  const results = await Promise.allSettled([
+    fetchVendorOrders(vendorId).then((result) => result?.orders),
+    fetchListings(vendorId),
     fetchSLAMetrics(),
     fetchGovernanceSummary(),
     fetchAuditLogs(5)
   ]);
+  const value = (index) => results[index].status === 'fulfilled' ? results[index].value : null;
+  const [orders, listings, sla, governance, auditLogs] = [0, 1, 2, 3, 4].map(value);
   return { orders, listings, sla, governance, auditLogs };
 };
 
@@ -80,20 +81,24 @@ export default function Screen7_SellerHub({
   onOpenAddListing,
   onShowToast,
   currentUser,
+  vendorId: selectedVendorId,
   onVendorChange
 }) {
   const [backendData, setBackendData] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState(null);
+  const [dashboardRefreshVersion, setDashboardRefreshVersion] = useState(0);
+  const vendorId = currentUser?.vendor_id || selectedVendorId || 'VEN-BLR-001';
 
   const loadBackendData = async ({ manual = false } = {}) => {
+    setRefreshError(null);
     if (manual) {
       setIsRefreshing(true);
-      setRefreshError(null);
     }
     try {
-      setBackendData(await fetchDashboardData());
+      setBackendData(await fetchDashboardData(vendorId));
+      setDashboardRefreshVersion((version) => version + 1);
     } catch (error) {
       console.error('[Merchant dashboard] Failed to load backend data:', error);
       setRefreshError('Unable to refresh dashboard data. Try again.');
@@ -105,7 +110,10 @@ export default function Screen7_SellerHub({
 
   useEffect(() => {
     let active = true;
-    fetchDashboardData().then((data) => {
+    setIsLoading(true);
+    setBackendData(null);
+    setRefreshError(null);
+    fetchDashboardData(vendorId).then((data) => {
       if (active) setBackendData(data);
     }).catch((error) => {
       console.error('[Merchant dashboard] Failed to load backend data:', error);
@@ -114,7 +122,7 @@ export default function Screen7_SellerHub({
       if (active) setIsLoading(false);
     });
     return () => { active = false; };
-  }, [listingsRefreshVersion]);
+  }, [listingsRefreshVersion, vendorId]);
 
   const displayOrders = useMemo(() => {
     const source = Array.isArray(backendData?.orders) ? backendData.orders : [];
@@ -123,24 +131,31 @@ export default function Screen7_SellerHub({
       id: String(order.id || 'Unknown order'),
       item: order.item || order.product_name || 'Unnamed product',
       status: order.status || 'unknown',
-      price: order.price == null ? null : Number(order.price),
+      price: order.price == null
+        ? (order.price_paise == null ? null : Number(order.price_paise) / 100)
+        : Number(order.price),
       timestamp: order.timestamp || formatTimestamp(order.created_at)
     }));
   }, [backendData]);
 
-  const completedOrders = useMemo(
-    () => displayOrders.filter((order) => ['placed', 'dispatched'].includes(order.status)),
+  const recordedSalesOrders = useMemo(
+    () => displayOrders.filter((order) => ['placed', 'allocated', 'acknowledged', 'accepted', 'preparing', 'dispatched', 'delivered'].includes(order.status)),
     [displayOrders]
   );
 
-  const salesData = useMemo(() => completedOrders.map((order) => {
+  const salesData = useMemo(() => recordedSalesOrders.map((order) => {
     const createdAt = Number(order.created_at);
     const timestamp = Number.isFinite(createdAt) && createdAt > 0
       ? createdAt * 1000
       : Date.parse(order.timestamp);
-    return { timestamp, value: Number(order.price) || 0 };
+    const price = Number(order.price);
+    const pricePaise = Number(order.price_paise);
+    return {
+      timestamp,
+      value: Number.isFinite(price) && price > 0 ? price : (Number.isFinite(pricePaise) ? pricePaise / 100 : 0)
+    };
   }).filter((order) => Number.isFinite(order.timestamp) && order.value > 0)
-    .sort((a, b) => a.timestamp - b.timestamp), [completedOrders]);
+    .sort((a, b) => a.timestamp - b.timestamp), [recordedSalesOrders]);
 
   const displayListings = useMemo(
     () => Array.isArray(backendData?.listings) ? backendData.listings : [],
@@ -154,24 +169,21 @@ export default function Screen7_SellerHub({
         : null,
       recordedOrders: Array.isArray(backendData?.orders) ? displayOrders.length : null,
       cancelledOrders: Array.isArray(backendData?.orders)
-        ? displayOrders.filter((order) => ['failed', 'cancelled'].includes(order.status)).length
+        ? displayOrders.filter((order) => ['failed', 'cancelled', 'rejected'].includes(order.status)).length
         : null,
       recordedOrderValue: Array.isArray(backendData?.orders)
-        ? displayOrders
-          .filter((order) => ['placed', 'dispatched'].includes(order.status))
-          .reduce((total, order) => total + (Number.isFinite(order.price) ? order.price : 0), 0)
+        ? recordedSalesOrders
+          .reduce((total, order) => {
+            const price = Number(order.price);
+            const pricePaise = Number(order.price_paise);
+            return total + (Number.isFinite(price) && price > 0 ? price : (Number.isFinite(pricePaise) ? pricePaise / 100 : 0));
+          }, 0)
         : null
     };
-  }, [backendData, displayListings, displayOrders]);
+  }, [backendData, displayListings, displayOrders, recordedSalesOrders]);
 
-  const connected = Array.isArray(backendData?.orders)
-    && Array.isArray(backendData?.listings)
-    && Boolean(backendData?.sla)
-    && Boolean(backendData?.governance)
-    && Array.isArray(backendData?.auditLogs);
-  const hasUnavailableData = !Array.isArray(backendData?.orders)
-    || !Array.isArray(backendData?.listings)
-    || !Array.isArray(backendData?.auditLogs);
+  const connected = Array.isArray(backendData?.orders) && Array.isArray(backendData?.listings);
+  const hasUnavailableData = !connected;
   const governanceStats = getGovernanceStats(backendData?.governance);
   const governanceDecisions = mapGovernanceDecisions(
     Array.isArray(backendData?.auditLogs) ? backendData.auditLogs : []
@@ -182,205 +194,131 @@ export default function Screen7_SellerHub({
     stock: Number(listing.stock) || 0,
     price: Number(listing.price) || 0
   }));
+  const pendingOrders = displayOrders.filter((order) => ['allocated', 'acknowledged', 'accepted', 'preparing'].includes(order.status));
+  const lowStockCount = displayListings.filter((listing) => !/inactive|blocked/i.test(listing.status || '') && Number(listing.stock) <= 5).length;
+  const avgOrderValue = recordedSalesOrders.length ? kpiMetrics.recordedOrderValue / recordedSalesOrders.length : 0;
+  const statFormat = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
   const merchantName = currentUser?.name?.split(' ')[0] || 'Merchant';
 
   return (
     <div style={{ minHeight: '100%', backgroundColor: 'var(--bg-cream)' }}>
-      <main className="merchant-content" style={{ maxWidth: '1480px', margin: '0 auto' }}>
-        <div style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '16px',
-          marginBottom: '24px'
-        }}>
-          <div>
-            <div style={{
-              fontSize: '11px',
-              fontWeight: 700,
-              color: 'var(--forest-green)',
-              letterSpacing: '0.08em',
-              textTransform: 'uppercase',
-              marginBottom: '6px'
-            }}>
-              Merchant control center
-            </div>
-            <h1 style={{ fontSize: 'clamp(24px, 3vw, 32px)', marginBottom: '6px' }}>
-              Welcome, {merchantName}
-            </h1>
-            <p style={{ maxWidth: '780px', fontSize: '14px' }}>
-              Merchant actions are proposed, checked by the shared deterministic Governance Engine, and audited before execution.
-            </p>
+      <main className="merchant-content merchant-dashboard" style={{ maxWidth: '1480px', margin: '0 auto' }}>
+        <div className="merchant-welcome">
+          <div className="merchant-welcome-copy">
+            <div className="merchant-eyebrow"><span /> STORE OVERVIEW</div>
+            <h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, {merchantName}</h1>
+          <p>Here's what's happening with your store today.</p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <span style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '7px',
-              padding: '8px 12px',
-              border: '1px solid',
-              borderColor: connected ? 'var(--forest-green-border)' : 'var(--status-review-border)',
-              borderRadius: '9999px',
-              backgroundColor: connected ? 'var(--forest-green-light)' : 'var(--status-review-bg)',
-              color: connected ? 'var(--forest-green)' : 'var(--status-review-text)',
-              fontSize: '12px',
-              fontWeight: 650
-            }}>
-              <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: connected ? '#15803D' : '#B45309' }} />
-              {isLoading ? 'Loading backend data' : connected ? 'Backend connected' : 'Backend data unavailable'}
-            </span>
-            <button
-              type="button"
-              onClick={() => loadBackendData({ manual: true })}
-              disabled={isRefreshing}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '7px',
-                padding: '8px 12px',
-                border: '1px solid var(--border-cream)',
-                borderRadius: '9999px',
-                background: '#fff',
-                color: 'var(--ink-secondary)',
-                fontSize: '12px',
-                fontWeight: 600,
-                cursor: isRefreshing ? 'wait' : 'pointer'
-              }}
-            >
-              <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : ''} />
-              Refresh data
+          <div className="merchant-welcome-actions">
+            <div className={`merchant-connection ${connected ? 'is-connected' : 'is-loading'}`}>
+              <span />{isLoading ? 'Updating data' : connected ? 'Live store data' : 'Some data unavailable'}
+            </div>
+            <button type="button" className="merchant-refresh" onClick={() => loadBackendData({ manual: true })} disabled={isRefreshing}>
+              <RefreshCw size={15} className={isRefreshing ? 'animate-spin' : ''} /> Refresh
             </button>
+          </div>
+          <div className="merchant-store-context">
+            <span>ACTIVE STORE</span><strong>{vendorId}</strong><i>Orders and listings on this page belong to this store</i>
           </div>
         </div>
 
         {hasUnavailableData && !isLoading && (
-          <div role="status" style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            marginBottom: '18px',
-            padding: '11px 14px',
-            border: '1px solid var(--status-review-border)',
-            borderRadius: '12px',
-            background: 'var(--status-review-bg)',
-            color: 'var(--status-review-text)',
-            fontSize: '13px'
-          }}>
-            <AlertCircle size={16} />
-            Some backend order, listing, or audit data is unavailable. No sample records are being shown.
-          </div>
+          <div role="status" className="merchant-data-alert"><AlertCircle size={17} /> Some store data could not be loaded. Unavailable values are left blank.</div>
         )}
-        {refreshError && (
-          <div role="alert" style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            marginBottom: '18px',
-            padding: '11px 14px',
-            border: '1px solid #FECACA',
-            borderRadius: '12px',
-            background: '#FEF2F2',
-            color: '#B91C1C',
-            fontSize: '13px'
-          }}>
-            <AlertCircle size={16} />
-            {refreshError}
+        {refreshError && <div role="alert" className="merchant-data-alert is-error"><AlertCircle size={17} />{refreshError}</div>}
+
+        <section className="merchant-metric-grid" aria-label="Store metrics">
+          <article className="merchant-metric-card">
+            <div className="merchant-metric-top"><span>ORDER VALUE</span><WalletCards size={17} /></div>
+            <strong>{Array.isArray(backendData?.orders) ? statFormat(kpiMetrics.recordedOrderValue) : '—'}</strong>
+            <small>All recorded store orders</small>
+          </article>
+          <article className="merchant-metric-card">
+            <div className="merchant-metric-top"><span>ORDERS</span><ShoppingBag size={17} /></div>
+            <strong>{Array.isArray(backendData?.orders) ? kpiMetrics.recordedOrders : '—'}</strong>
+            <small>{pendingOrders.length} in fulfillment</small>
+          </article>
+          <article className="merchant-metric-card">
+            <div className="merchant-metric-top"><span>ACTIVE LISTINGS</span><Boxes size={17} /></div>
+            <strong>{Array.isArray(backendData?.listings) ? kpiMetrics.activeProducts : '—'}</strong>
+            <small>{lowStockCount} listings at 5 units or fewer</small>
+          </article>
+          <article className="merchant-metric-card">
+            <div className="merchant-metric-top"><span>AVERAGE ORDER</span><ArrowUpRight size={17} /></div>
+            <strong>{Array.isArray(backendData?.orders) ? statFormat(avgOrderValue) : '—'}</strong>
+            <small>Recorded value per order</small>
+          </article>
+        </section>
+
+        <section className="merchant-section merchant-priority-section">
+          <div className="merchant-section-heading">
+            <div><span className="merchant-section-kicker">FULFILLMENT</span><h2>Store order activity</h2><p>Actionable allocated orders and view-only history from this store.</p></div>
+            <span className="merchant-count-pill">{pendingOrders.length} in progress</span>
           </div>
-        )}
-        <VendorOrderInbox
-          key={`${currentUser?.id || 'demo'}:${currentUser?.vendor_id || ''}`}
-          onShowToast={onShowToast}
-          currentUser={currentUser}
-          onVendorChange={onVendorChange}
-        />
+          <VendorOrderInbox
+            key={`${currentUser?.id || 'demo'}:${currentUser?.vendor_id || ''}`}
+            onShowToast={onShowToast}
+            currentUser={currentUser}
+            onVendorChange={onVendorChange}
+            onOrdersChanged={() => loadBackendData()}
+          />
+        </section>
 
-        <PDFCatalogUploader
-          onUploadSuccess={() => loadBackendData({ manual: true })}
-          onShowToast={onShowToast}
-          currentUser={currentUser}
-        />
+        <section className="merchant-section">
+          <div className="merchant-section-heading">
+            <div><span className="merchant-section-kicker">PERFORMANCE</span><h2>Store performance</h2><p>Order activity by period and current revenue estimates.</p></div>
+          </div>
+          <div className="merchant-content-grid">
+            <SalesAnalytics salesData={salesData} />
+            <div className="merchant-panel"><RevenueDashboard vendorId={vendorId} refreshVersion={dashboardRefreshVersion} /></div>
+          </div>
+        </section>
 
-        <KPICards
-          metrics={kpiMetrics}
-          ordersUnavailable={!Array.isArray(backendData?.orders)}
-          listingsUnavailable={!Array.isArray(backendData?.listings)}
-        />
+        <section className="merchant-section">
+          <div className="merchant-section-heading">
+            <div><span className="merchant-section-kicker">CATALOG & STOCK</span><h2>Products and inventory</h2><p>Keep listings accurate and stock levels current.</p></div>
+            <button type="button" className="merchant-add-listing" onClick={onOpenAddListing}>Add listing <ArrowUpRight size={15} /></button>
+          </div>
+          <div className="merchant-content-grid">
+            <TopProducts products={products} isAvailable={Array.isArray(backendData?.listings)} onViewAll={onOpenAddListing} />
+            <div className="merchant-panel"><InventoryManager vendorId={vendorId} onShowToast={onShowToast} /></div>
+          </div>
+        </section>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))', gap: '20px', marginBottom: '20px' }}>
-          <SalesAnalytics salesData={salesData} />
+        <section className="merchant-section">
+          <div className="merchant-section-heading">
+            <div><span className="merchant-section-kicker">ORDER HISTORY</span><h2>Recent transactions</h2><p>Search and review all recorded store orders.</p></div>
+          </div>
+          <TransactionsTable orders={displayOrders} isAvailable={Array.isArray(backendData?.orders)} />
+        </section>
+
+        <section className="merchant-section">
+          <div className="merchant-section-heading">
+            <div><span className="merchant-section-kicker">CATALOG QUALITY</span><h2>Store insights</h2><p>Suggestions based on your listings and order activity.</p></div>
+          </div>
           <MerchantIntelligence
             listings={displayListings}
             orders={displayOrders}
             isAvailable={Array.isArray(backendData?.listings) && Array.isArray(backendData?.orders)}
             onViewInsights={(category, insight) => onShowToast?.(`${category.replace(/_/g, ' ')}: ${insight.description}`)}
           />
-        </div>
+        </section>
 
-        <div className="dashboard-grid" style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))',
-          gap: '20px',
-          marginBottom: '20px'
-        }}>
-          <TopProducts
-            products={products}
-            isAvailable={Array.isArray(backendData?.listings)}
-            onViewAll={onOpenAddListing}
-          />
-          <TransactionsTable
-            orders={displayOrders}
-            isAvailable={Array.isArray(backendData?.orders)}
-            onViewOrder={(order) => onShowToast?.(`Viewing order ${order.id}`)}
-          />
-        </div>
-
-        <div className="dashboard-grid" style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))',
-          gap: '20px',
-          marginBottom: '20px'
-        }}>
-          <div style={{
-            backgroundColor: 'var(--bg-cream-subtle, #FFFFFF)',
-            border: '1px solid var(--border-cream)',
-            borderRadius: '18px',
-            padding: '20px',
-            boxShadow: 'var(--shadow-warm-sm)'
-          }}>
-            <InventoryManager
-              vendorId={currentUser?.vendor_id || ''}
-              onShowToast={onShowToast}
-            />
+        <details className="merchant-operations-details">
+          <summary>Governance and service operations <span>Shared platform metrics</span></summary>
+          <div className="merchant-content-grid">
+            <GovernanceOverview stats={governanceStats} decisions={governanceDecisions} />
+            <SLAOverview metrics={backendData?.sla || null} isLoading={isLoading} />
           </div>
-          <div style={{
-            backgroundColor: 'var(--bg-cream-subtle, #FFFFFF)',
-            border: '1px solid var(--border-cream)',
-            borderRadius: '18px',
-            padding: '20px',
-            boxShadow: 'var(--shadow-warm-sm)'
-          }}>
-            <RevenueDashboard
-              vendorId={currentUser?.vendor_id || 'VEN-BLR-001'}
-              onShowToast={onShowToast}
-            />
-          </div>
-        </div>
+        </details>
 
-        <div className="dashboard-grid" style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))',
-          gap: '20px'
-        }}>
-          <GovernanceOverview stats={governanceStats} decisions={governanceDecisions} />
-          <SLAOverview metrics={backendData?.sla || null} isLoading={isLoading} />
-        </div>
-
-        {!backendData?.governance && !isLoading && (
-          <div role="status" style={{ marginTop: '14px', color: 'var(--ink-muted)', fontSize: '12px' }}>
-            Governance and SLA summaries are unavailable until the FastAPI backend responds.
+        <section className="merchant-section merchant-import-section">
+          <div className="merchant-section-heading">
+            <div><span className="merchant-section-kicker">CATALOG IMPORT</span><h2>Import product listings</h2><p>Upload your merchant catalog to create or update listings.</p></div>
           </div>
-        )}
+          <PDFCatalogUploader onUploadSuccess={() => loadBackendData({ manual: true })} onShowToast={onShowToast} currentUser={currentUser} />
+        </section>
+
       </main>
     </div>
   );

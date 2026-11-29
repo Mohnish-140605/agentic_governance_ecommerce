@@ -2,8 +2,8 @@
  * InventoryManager — Merchant can update stock quantities and prices
  * directly from the Cairn Studio dashboard.
  */
-import React, { useState, useEffect } from 'react';
-import { Package, TrendingUp, AlertTriangle, CheckCircle2, Edit2, X } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Package, TrendingUp, AlertTriangle, CheckCircle2, Edit2, X, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { fetchListings, updateListingStock, updateListingPrice } from '../../services/api';
 
 export default function InventoryManager({ onShowToast, vendorId }) {
@@ -11,14 +11,16 @@ export default function InventoryManager({ onShowToast, vendorId }) {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null); // { id, field: 'stock'|'price', value }
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 8;
 
   const load = async () => {
     setLoading(true);
     try {
-      const data = await fetchListings();
+      const data = await fetchListings(vendorId || '');
       const arr = Array.isArray(data) ? data : (Array.isArray(data?.listings) ? data.listings : []);
-      // If vendorId provided, filter to that vendor only
-      setListings(vendorId ? arr.filter(l => l.vendor_id === vendorId) : arr);
+      setListings(arr);
     } catch {
       setListings([]);
     } finally {
@@ -27,6 +29,13 @@ export default function InventoryManager({ onShowToast, vendorId }) {
   };
 
   useEffect(() => { load(); }, [vendorId]);
+
+  const filteredListings = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return listings.filter((listing) => !query || `${listing.name || ''} ${listing.id || ''} ${listing.category || ''}`.toLowerCase().includes(query));
+  }, [listings, search]);
+  const pageCount = Math.max(1, Math.ceil(filteredListings.length / pageSize));
+  const visibleListings = filteredListings.slice((page - 1) * pageSize, page * pageSize);
 
   const startEdit = (listing, field) => {
     setEditing({ id: listing.id, field, value: field === 'stock' ? listing.stock : listing.price });
@@ -82,17 +91,19 @@ export default function InventoryManager({ onShowToast, vendorId }) {
 
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-        <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '18px', fontWeight: 600, margin: 0 }}>
-          Inventory Management
-        </h3>
-        <span style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
-          {listings.length} listings
-        </span>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', marginBottom: '14px' }}>
+        <div>
+          <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '18px', fontWeight: 600, margin: '0 0 4px' }}>Inventory</h3>
+          <span style={{ fontSize: '11px', color: 'var(--ink-secondary)' }}>{filteredListings.length} of {listings.length} listings</span>
+        </div>
+        <label style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <Search size={14} style={{ position: 'absolute', left: 10, color: 'var(--ink-muted)' }} />
+          <input aria-label="Search inventory" type="search" placeholder="Find a product" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} style={{ width: '170px', padding: '8px 10px 8px 31px', border: '1px solid var(--border-cream)', borderRadius: '9px', background: '#fff', fontSize: '12px' }} />
+        </label>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        {listings.map((listing) => {
+        {visibleListings.map((listing) => {
           const isEditingStock = editing?.id === listing.id && editing?.field === 'stock';
           const isEditingPrice = editing?.id === listing.id && editing?.field === 'price';
           const stockColor = getStockColor(Number(listing.stock));
@@ -222,6 +233,15 @@ export default function InventoryManager({ onShowToast, vendorId }) {
           );
         })}
       </div>
+      {filteredListings.length === 0 && <div style={{ padding: '18px 10px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: '12px' }}>No products match that search.</div>}
+      {pageCount > 1 && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--border-cream-subtle)' }}>
+        <span style={{ color: 'var(--ink-muted)', fontSize: '11px' }}>Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filteredListings.length)} of {filteredListings.length}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <button type="button" aria-label="Previous inventory page" disabled={page === 1} onClick={() => setPage((current) => Math.max(1, current - 1))} style={{ display: 'grid', placeItems: 'center', width: 29, height: 29, border: '1px solid var(--border-cream)', borderRadius: 8, background: '#fff', color: 'var(--forest-green)', cursor: page === 1 ? 'not-allowed' : 'pointer', opacity: page === 1 ? .45 : 1 }}><ChevronLeft size={14} /></button>
+          <span style={{ minWidth: 42, textAlign: 'center', color: 'var(--ink-secondary)', fontSize: '11px' }}>{page} / {pageCount}</span>
+          <button type="button" aria-label="Next inventory page" disabled={page === pageCount} onClick={() => setPage((current) => Math.min(pageCount, current + 1))} style={{ display: 'grid', placeItems: 'center', width: 29, height: 29, border: '1px solid var(--border-cream)', borderRadius: 8, background: '#fff', color: 'var(--forest-green)', cursor: page === pageCount ? 'not-allowed' : 'pointer', opacity: page === pageCount ? .45 : 1 }}><ChevronRight size={14} /></button>
+        </div>
+      </div>}
     </div>
   );
 }

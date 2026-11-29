@@ -44,7 +44,7 @@ export default function SLAOverview({ metrics = null, isLoading = false }) {
           Service-level objectives
         </h3>
         <p style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>
-          Measurements reported by the governance and agent services
+          Platform-wide service measurements; separate from this seller's sales and order metrics.
         </p>
       </header>
 

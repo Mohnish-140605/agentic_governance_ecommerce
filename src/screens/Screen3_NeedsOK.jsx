@@ -22,8 +22,8 @@ export default function Screen3_NeedsOK({
   currentUser,
   rules
 }) {
-  const userName = currentUser ? currentUser.name.split(' ')[0] : 'Priya';
-  const pendingOrder = orders?.find((order) => order.status === 'needs_ok');
+  const userName = (currentUser?.name || 'Priya').split(' ')[0];
+  const pendingOrder = Array.isArray(orders) ? orders.find((order) => order.status === 'needs_ok') : null;
   const orderId = pendingOrder?.id;
   const [completedAction, setCompletedAction] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);

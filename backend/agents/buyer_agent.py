@@ -40,6 +40,8 @@ class BuyerAgent:
 
     def search_and_propose(self, user_query: str) -> Optional[ActionProposal]:
         q = user_query.lower()
+        preferred_vendor_match = re.search(r"\b(VEN-[A-Z]+-\d+)\b", user_query, re.I)
+        preferred_vendor_id = preferred_vendor_match.group(1).upper() if preferred_vendor_match else None
         parsed_budget = self.parse_budget(user_query)
         stop_words = {
             "find", "show", "get", "me", "the", "a", "an", "for", "under",
@@ -49,7 +51,19 @@ class BuyerAgent:
         query_words = {
             word for word in re.findall(r"[a-z0-9]+", q)
             if len(word) > 2 and word not in stop_words and not word.isdigit()
+            and not (preferred_vendor_id and word in {"ven", "blr"})
         }
+        synonyms = {
+            "silent": {"quiet", "noise"}, "quiet": {"silent", "noise"},
+            "keyboard": {"keyboards"}, "keyboards": {"keyboard"},
+            "laptop": {"notebook", "computer"}, "notebook": {"laptop", "computer"},
+            "headphones": {"headphone", "headset", "earbuds", "earphones"},
+            "chair": {"armchair"}, "armchair": {"chair"},
+            "overshirt": {"shirt", "apparel", "clothing"},
+        }
+        expanded_words = set(query_words)
+        for word in query_words:
+            expanded_words.update(synonyms.get(word, set()))
 
         matched = []
         from ..models.database import db
@@ -65,11 +79,12 @@ class BuyerAgent:
             name_words = set(re.findall(r"[a-z0-9]+", name.lower()))
             specs_words = set(re.findall(r"[a-z0-9]+", specs.lower()))
             category_words = set(re.findall(r"[a-z0-9]+", category.lower()))
-            score = (
-                len(query_words & name_words) * 3
-                + len(query_words & specs_words) * 2
-                + len(query_words & category_words)
-            )
+            name_hits = len(expanded_words & name_words)
+            spec_hits = len(expanded_words & specs_words)
+            category_hits = len(expanded_words & category_words)
+            required_hits = 1 if len(query_words) == 1 else 2
+            total_hits = name_hits + spec_hits + category_hits
+            score = (name_hits * 10 + spec_hits * 2 + category_hits) if (name_hits >= 1 and total_hits >= required_hits) else 0
             if q.strip() in name.lower():
                 score += 5
             if score:
@@ -81,6 +96,7 @@ class BuyerAgent:
                     "specs": specs or f"{category} · Verified Merchant Catalog",
                     "acoustics": "Certified Operation",
                     "partner": l.get("merchant", "Verified Merchant"),
+                    "vendor_id": l.get("vendor_id") or "",
                     "verified": True,
                     "delivery": "Local Fulfilment",
                     "keywords": sorted(name_words | specs_words),
@@ -88,6 +104,9 @@ class BuyerAgent:
                     "is_merchant_listing": True,
                     "stock": int(l.get("stock") or 0)
                 })
+
+        if preferred_vendor_id:
+            matched = [item for item in matched if str(item.get("vendor_id") or "").upper() == preferred_vendor_id]
 
         matched_count = len(matched)
         if not matched:

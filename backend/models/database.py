@@ -135,27 +135,17 @@ class Database:
             for col, ddl in [
                 ("specs", "ALTER TABLE merchant_listings ADD COLUMN specs TEXT"),
                 ("vendor_id", "ALTER TABLE merchant_listings ADD COLUMN vendor_id TEXT"),
+                ("image", "ALTER TABLE merchant_listings ADD COLUMN image TEXT"),
+                ("brand", "ALTER TABLE merchant_listings ADD COLUMN brand TEXT"),
+                ("shipping_charge", "ALTER TABLE merchant_listings ADD COLUMN shipping_charge REAL"),
+                ("estimated_delivery", "ALTER TABLE merchant_listings ADD COLUMN estimated_delivery TEXT"),
+                ("warranty", "ALTER TABLE merchant_listings ADD COLUMN warranty TEXT"),
+                ("return_policy", "ALTER TABLE merchant_listings ADD COLUMN return_policy TEXT"),
             ]:
                 try:
                     session.execute(text(ddl))
                 except Exception:
                     pass
-
-            legacy_listings = [
-                ("SKU-7729", "Minimal Japanese Ceramic Mug (Chalk White)", "Studio Hasami Crafts", 1800.0, 24, "Living", "VERIFIED", "Verified & Active"),
-                ("SKU-8190", "Solid Walnut Monitor Shelf (Dual Deck)", "Grovemade Artisan Studio", 14500.0, 8, "Hardware", "VERIFIED", "Verified & Active"),
-                ("SKU-9912", "Analog Quartz Desk Clock (Brushed Brass)", "Lemnos Clocks Japan", 6200.0, 0, "Living", "HOLD", "Restock Scheduled"),
-            ]
-            for row in legacy_listings:
-                session.execute(text("""
-                    DELETE FROM merchant_listings
-                    WHERE id=:id AND name=:name AND merchant=:merchant
-                      AND price=:price AND stock=:stock AND category=:category
-                      AND badge=:badge AND status=:status
-                """), dict(zip(
-                    ["id", "name", "merchant", "price", "stock", "category", "badge", "status"],
-                    row
-                )))
 
             legacy_orders = [
                 ("CRN-88421", "usr_priya", "prod-dell", "Dell XPS 13 Plus",

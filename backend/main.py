@@ -15,6 +15,9 @@ import uuid
 import logging
 import json
 import math
+import csv
+import io
+import hashlib
 from contextlib import asynccontextmanager
 from typing import Dict, Any, Optional
 
@@ -423,8 +426,9 @@ async def ask_aria_question(request: Request, payload: Dict[str, Any] = Body(...
     llm_res = llm_client.generate_agent_thought(
         prompt=prompt,
         system_prompt=system_prompt,
-        num_predict=260,
-        temperature=0.35
+        num_predict=220,
+        temperature=0.35,
+        timeout_seconds=18.0,
     )
 
     answer_text = llm_res["text"]
@@ -463,6 +467,9 @@ async def search_live_products(
     max_price: Optional[float] = None,
     sort: Optional[str] = None,  # price_asc, price_desc, rating, relevance
     in_stock_only: bool = False,
+    merchant: Optional[str] = None,
+    brand: Optional[str] = None,
+    min_rating: Optional[float] = None,
 ):
     """
     Enhanced product search with category filter, price range, sort, and stock filter.
@@ -484,6 +491,19 @@ async def search_live_products(
         results = [r for r in results if float(r.get("price", 0)) <= max_price]
     if in_stock_only:
         results = [r for r in results if int(r.get("stock", 0)) > 0]
+    if merchant:
+        merchant_q = merchant.strip().casefold()
+        results = [r for r in results if merchant_q in str(r.get("merchant") or r.get("brand") or "").casefold()]
+    if brand:
+        brand_q = brand.strip().casefold()
+        results = [r for r in results if brand_q in str(r.get("brand") or "").casefold()]
+    if min_rating is not None:
+        def _rating_value(item):
+            try:
+                return float(str(item.get("rating", "0")).split()[0])
+            except (TypeError, ValueError):
+                return 0.0
+        results = [r for r in results if _rating_value(r) >= min_rating]
 
     # Apply sort
     if sort == "price_asc":
@@ -503,6 +523,9 @@ async def search_live_products(
     # Audit each product proposal against active governance rules
     audited_results = []
     for item in results:
+        if item.get("offers"):
+            audited_results.append(item)
+            continue
         proposal = ActionProposal(
             agent_id="agt_aria_online",
             agent_role=AgentRole.BUYER_AGENT,
@@ -529,7 +552,8 @@ async def search_live_products(
         "query": effective_query,
         "count": len(audited_results),
         "filters": {"category": category, "min_price": min_price, "max_price": max_price,
-                    "sort": sort, "in_stock_only": in_stock_only},
+                    "sort": sort, "in_stock_only": in_stock_only, "merchant": merchant,
+                    "brand": brand, "min_rating": min_rating},
         "results": audited_results
     }
 
@@ -645,9 +669,12 @@ async def dispatch_merchant_order(payload: Dict[str, Any] = Body(...)):
 
 
 @app.get("/api/listings")
-async def get_merchant_listings():
-    """Returns all merchant listings."""
-    return db.get_listings()
+async def get_merchant_listings(vendor_id: Optional[str] = None):
+    """Returns public listings, optionally scoped to one merchant for its dashboard."""
+    listings = db.get_listings()
+    if vendor_id:
+        return [listing for listing in listings if listing.get("vendor_id") == vendor_id]
+    return listings
 
 
 @app.post("/api/listings")
@@ -740,6 +767,11 @@ async def create_merchant_listing(payload: Dict[str, Any] = Body(...)):
             }
         )
 
+    vendor_id = str(payload.get("vendor_id") or "VEN-BLR-001").strip()
+    existing_vendor_ids = {v.get("id") for v in marketplace_store.list_vendors()}
+    if vendor_id not in existing_vendor_ids:
+        raise HTTPException(status_code=404, detail="Merchant vendor profile was not found.")
+
     db.add_listing(
         listing_id=listing_id,
         name=name,
@@ -748,8 +780,29 @@ async def create_merchant_listing(payload: Dict[str, Any] = Body(...)):
         stock=stock,
         category=category,
         badge=badge,
-        status=status
+        status=status,
+        vendor_id=vendor_id
     )
+    canonical_product_id = "prod-" + hashlib.sha256(" ".join(name.lower().split()).encode("utf-8")).hexdigest()[:16]
+    from .models.database import SessionLocal
+    from sqlalchemy import text
+    with SessionLocal() as session:
+        session.execute(text("""
+            INSERT OR REPLACE INTO vendor_products
+            (id,vendor_id,product_id,product_name,category,price_paise,stock,specs,status,created_at)
+            VALUES (:id,:vendor_id,:product_id,:product_name,:category,:price_paise,:stock,:specs,'active',:created_at)
+        """), {
+            "id": f"vp-{vendor_id[-7:]}-{canonical_product_id[-8:]}",
+            "vendor_id": vendor_id,
+            "product_id": canonical_product_id,
+            "product_name": name,
+            "category": category,
+            "price_paise": int(round(price * 100)),
+            "stock": stock,
+            "specs": payload.get("specs", ""),
+            "created_at": time.time(),
+        })
+        session.commit()
     _log("info", "listing_created", listing_id=listing_id, name=name, price=price)
     return {
         "status": "SUCCESS",
@@ -785,8 +838,10 @@ async def upload_merchant_catalog(
     persistent listings and nearby vendor inventory so buyers can discover
     them through Aria and location-based allocation.
     """
-    if not (file.filename or "").lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF catalog files (.pdf) are supported.")
+    filename = (file.filename or "").lower()
+    is_csv = filename.endswith(".csv")
+    if not (filename.endswith(".pdf") or is_csv):
+        raise HTTPException(status_code=400, detail="Upload a PDF catalog or structured CSV offer file.")
     
     max_catalog_bytes = 15 * 1024 * 1024
     try:
@@ -799,7 +854,43 @@ async def upload_merchant_catalog(
     if len(content) > max_catalog_bytes:
         raise HTTPException(status_code=413, detail="Catalog PDFs must be 15 MB or smaller.")
 
-    extracted_products = parse_pdf_catalog(content)
+    if is_csv:
+        try:
+            decoded = content.decode("utf-8-sig")
+            reader = csv.DictReader(io.StringIO(decoded))
+            required_columns = {"product_name", "product_id", "price_inr", "stock", "category"}
+            actual_columns = {str(h or "").strip().lower() for h in (reader.fieldnames or [])}
+            missing = required_columns - actual_columns
+            if missing:
+                raise ValueError(f"Missing required columns: {', '.join(sorted(missing))}")
+            extracted_products = []
+            for row in reader:
+                lowered = {str(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
+                name = lowered.get("product_name", "")
+                price = float(lowered.get("price_inr", "0"))
+                if not name or price <= 0:
+                    continue
+                extracted_products.append({
+                    "id": lowered.get("offer_id") or lowered.get("sku") or f"SKU-{uuid.uuid4().hex[:10]}",
+                    "canonical_product_id": lowered.get("product_id") or None,
+                    "name": name, "price": price,
+                    "category": lowered.get("subcategory") or lowered.get("category") or "General",
+                    "stock": int(float(lowered.get("stock", "0") or 0)),
+                    "specs": lowered.get("specifications") or lowered.get("description") or "",
+                    "merchant_id": lowered.get("merchant_id") or "",
+                    "merchant_name": lowered.get("merchant_name") or "",
+                    "image": lowered.get("image_reference") or "",
+                    "shipping_charge": float(lowered.get("shipping_charge_inr") or 0),
+                    "estimated_delivery": lowered.get("estimated_delivery_days") or "",
+                    "warranty": lowered.get("warranty") or "",
+                    "return_policy": lowered.get("return_policy") or "",
+                    "brand": lowered.get("brand") or "",
+                    "badge": "CSV Catalog Verified", "status": "Verified & Active",
+                })
+        except (UnicodeDecodeError, csv.Error, ValueError, TypeError) as e:
+            raise HTTPException(status_code=422, detail=f"Could not parse CSV catalog: {e}") from e
+    else:
+        extracted_products = parse_pdf_catalog(content)
     if not extracted_products:
         raise HTTPException(
             status_code=422,
@@ -810,13 +901,21 @@ async def upload_merchant_catalog(
     assigned_vendor_id = (vendor_id or "").strip() or "VEN-BLR-001"
 
     vendors_list = marketplace_store.list_vendors()
+    if not is_csv and not any(v.get("id") == assigned_vendor_id for v in vendors_list):
+        raise HTTPException(status_code=404, detail="This merchant is not registered as a marketplace vendor.")
     evaluated_products = []
     rejected_products = []
     from .models.database import SessionLocal
     from sqlalchemy import text
 
     for prod in extracted_products:
-        prod_id = prod["id"]
+        # A merchant's own SKU is not a global product identity. Keep a shared
+        # canonical ID from the normalized name, while each seller gets a unique
+        # offer/listing ID. Existing distinct seller offers are preserved.
+        canonical_id = prod.get("canonical_product_id") or prod["id"]
+        row_vendor_id = (prod.get("merchant_id") or assigned_vendor_id).strip()
+        row_merchant = (prod.get("merchant_name") or merchant).strip()
+        prod_id = prod.get("id") if not is_csv else f"{row_vendor_id}-{prod.get('id')}"
         prod_name = prod["name"]
         price = float(prod["price"])
         stock = int(prod.get("stock", 10))
@@ -833,7 +932,7 @@ async def upload_merchant_catalog(
             product_name=prod_name,
             category=category,
             requested_price=price,
-            merchant_name=merchant,
+            merchant_name=row_merchant,
             user_id=None,
             metadata={"listing_price": price, "stock": stock, "category": category, "specs": specs}
         )
@@ -872,17 +971,28 @@ async def upload_merchant_catalog(
 
         evaluated_products.append({
             "id": prod_id,
+            "product_id": canonical_id,
             "name": prod_name,
+            "brand": prod.get("brand") or "",
             "price": price,
             "stock": stock,
             "category": category,
             "specs": specs,
-            "merchant": merchant,
-            "vendor_id": assigned_vendor_id,
+            "merchant": row_merchant,
+            "vendor_id": row_vendor_id,
+            "image": prod.get("image") or None,
+            "shipping_charge": prod.get("shipping_charge"),
+            "estimated_delivery": prod.get("estimated_delivery") or "",
+            "warranty": prod.get("warranty") or "",
+            "return_policy": prod.get("return_policy") or "",
             "badge": badge,
             "status": "Verified & Active",
             "governance_decision": gov_res.decision.value
         })
+
+    unknown_vendors = sorted({p["vendor_id"] for p in evaluated_products if not any(v.get("id") == p["vendor_id"] for v in vendors_list)})
+    if unknown_vendors:
+        raise HTTPException(status_code=404, detail=f"Catalog references unregistered merchant IDs: {', '.join(unknown_vendors)}")
 
     if not evaluated_products:
         raise HTTPException(
@@ -893,31 +1003,43 @@ async def upload_merchant_catalog(
     try:
         with SessionLocal() as session:
             for product in evaluated_products:
+                listing_columns = {"id", "name", "merchant", "price", "stock", "category", "badge", "status", "specs", "vendor_id", "image", "brand", "shipping_charge", "estimated_delivery", "warranty", "return_policy"}
+                listing_values = {k: product.get(k) for k in listing_columns}
                 session.execute(text("""
                     INSERT OR REPLACE INTO merchant_listings
-                    (id,name,merchant,price,stock,category,badge,status,specs,vendor_id,created_at)
-                    VALUES (:id,:name,:merchant,:price,:stock,:category,:badge,:status,:specs,:vendor_id,:ts)
-                """), {**product, "ts": time.time()})
+                    (id,name,merchant,price,stock,category,badge,status,specs,vendor_id,image,brand,shipping_charge,estimated_delivery,warranty,return_policy,created_at)
+                    VALUES (:id,:name,:merchant,:price,:stock,:category,:badge,:status,:specs,:vendor_id,:image,:brand,:shipping_charge,:estimated_delivery,:warranty,:return_policy,:ts)
+                """), {**listing_values, "ts": time.time()})
 
                 price_paise = int(round(product["price"] * 100))
-                for vendor in vendors_list:
-                    vendor_id_for_offer = vendor["id"]
-                    offer_id = f"vp-{vendor_id_for_offer[-7:]}-{product['id'][-8:]}"
-                    session.execute(text("""
-                        INSERT OR REPLACE INTO vendor_products
-                        (id, vendor_id, product_id, product_name, category, price_paise, stock, specs, status, created_at)
-                        VALUES (:id, :vendor_id, :product_id, :product_name, :category, :price_paise, :stock, :specs, 'active', :ts)
-                    """), {
-                        "id": offer_id,
-                        "vendor_id": vendor_id_for_offer,
-                        "product_id": product["id"],
-                        "product_name": product["name"],
-                        "category": product["category"],
-                        "price_paise": price_paise,
-                        "stock": product["stock"],
-                        "specs": product["specs"],
-                        "ts": time.time()
-                    })
+                vendor_id_for_offer = product["vendor_id"]
+                vendor = next((v for v in vendors_list if v["id"] == vendor_id_for_offer), None)
+                if not vendor:
+                    raise ValueError(f"Merchant vendor {vendor_id_for_offer} is not registered")
+                offer_id = f"vp-{vendor_id_for_offer[-7:]}-{product['product_id'][-8:]}"
+                existing_offer = session.execute(text("""
+                    SELECT id FROM vendor_products WHERE vendor_id=:vid AND product_id=:pid
+                """), {"vid": vendor_id_for_offer, "pid": product["product_id"]}).scalar()
+                offer_id = existing_offer or offer_id
+                session.execute(text("""
+                    INSERT OR REPLACE INTO vendor_products
+                    (id, vendor_id, product_id, product_name, category, price_paise, stock, specs, shipping_charge_paise, estimated_delivery_days, warranty, return_policy, status, created_at)
+                    VALUES (:id, :vendor_id, :product_id, :product_name, :category, :price_paise, :stock, :specs, :shipping_charge_paise, :estimated_delivery_days, :warranty, :return_policy, 'active', :ts)
+                """), {
+                    "id": offer_id,
+                    "vendor_id": vendor_id_for_offer,
+                    "product_id": product["product_id"],
+                    "product_name": product["name"],
+                    "category": product["category"],
+                    "price_paise": price_paise,
+                    "stock": product["stock"],
+                    "specs": product["specs"],
+                    "shipping_charge_paise": int(round(float(product.get("shipping_charge") or 0) * 100)),
+                    "estimated_delivery_days": int(product["estimated_delivery"]) if str(product.get("estimated_delivery", "")).isdigit() else None,
+                    "warranty": product.get("warranty") or None,
+                    "return_policy": product.get("return_policy") or None,
+                    "ts": time.time()
+                })
             session.commit()
     except Exception as err:
         _log("error", "pdf_catalog_publish_failed", error=str(err), product_count=len(evaluated_products))
@@ -1842,57 +1964,51 @@ async def clear_cart(user_id: str):
 
 @app.get("/api/vendor/{vendor_id}/revenue")
 async def vendor_revenue_dashboard(vendor_id: str, request: Request):
-    """
-    Returns revenue metrics for a merchant vendor:
-    total earnings, settled, pending, order counts by status.
-    """
-    from sqlalchemy import text as _text
-    with db._get_session() as s:
-        # Total orders allocated to this vendor
-        total_orders = s.execute(_text(
-            "SELECT COUNT(*) FROM vendor_allocations WHERE vendor_id=:vid"
-        ), {"vid": vendor_id}).scalar() or 0
+    """Return revenue estimates from the same seller-scoped orders as the inbox."""
+    caller_vendor_id = _require_vendor(request)
+    if caller_vendor_id != vendor_id:
+        raise HTTPException(status_code=403, detail="Revenue is available only to the signed-in vendor.")
 
-        # Settled (dispatched/delivered)
-        settled = s.execute(_text(
-            """SELECT COUNT(*), COALESCE(SUM(price_paise),0)
-               FROM vendor_allocations WHERE vendor_id=:vid AND status IN ('dispatched','delivered')"""
-        ), {"vid": vendor_id}).first() or (0, 0)
+    seller_orders = order_service.list_vendor_orders(vendor_id)["orders"]
+    pending_statuses = {"placed", "allocated", "acknowledged", "accepted", "preparing"}
+    settled_statuses = {"dispatched", "delivered"}
 
-        # Pending (allocated/acknowledged/accepted/preparing)
-        pending = s.execute(_text(
-            """SELECT COUNT(*), COALESCE(SUM(price_paise),0)
-               FROM vendor_allocations WHERE vendor_id=:vid AND status IN ('allocated','acknowledged','accepted','preparing')"""
-        ), {"vid": vendor_id}).first() or (0, 0)
+    def amount_paise(order):
+        if order.get("price_paise") is not None:
+            return int(order["price_paise"])
+        return round(float(order.get("price") or 0) * 100)
 
-        # Recent allocations
-        recent = s.execute(_text(
-            """SELECT order_id, product_id, quantity, price_paise, status, created_at
-               FROM vendor_allocations WHERE vendor_id=:vid ORDER BY created_at DESC LIMIT 10"""
-        ), {"vid": vendor_id}).mappings().all()
+    settled_orders = [o for o in seller_orders if o.get("status") in settled_statuses]
+    pending_orders = [o for o in seller_orders if o.get("status") in pending_statuses]
+    settled_gross = sum(amount_paise(o) for o in settled_orders) / 100.0
+    pending_value = sum(amount_paise(o) for o in pending_orders) / 100.0
 
-    settled_count, settled_paise = settled
-    pending_count, pending_paise = pending
-
-    # Platform commission is 2.5%
-    COMMISSION_RATE = 0.025
-    settled_gross = round(settled_paise / 100.0, 2)
-    settled_net = round(settled_gross * (1 - COMMISSION_RATE), 2)
-    commission = round(settled_gross * COMMISSION_RATE, 2)
+    commission_rate = 0.025
+    commission = round(settled_gross * commission_rate, 2)
+    net_estimate = round(settled_gross - commission, 2)
+    recent = sorted(seller_orders, key=lambda o: float(o.get("created_at") or 0), reverse=True)[:10]
 
     return {
         "vendor_id": vendor_id,
         "summary": {
-            "total_orders": total_orders,
-            "settled_orders": settled_count,
-            "pending_orders": pending_count,
-            "gross_earnings_inr": settled_gross,
+            "total_orders": len(seller_orders),
+            "settled_orders": len(settled_orders),
+            "pending_orders": len(pending_orders),
+            "gross_earnings_inr": round(settled_gross, 2),
             "commission_inr": commission,
-            "net_earnings_inr": settled_net,
-            "pending_value_inr": round(pending_paise / 100.0, 2),
-            "commission_rate_pct": COMMISSION_RATE * 100,
+            "net_earnings_inr": net_estimate,
+            "pending_value_inr": round(pending_value, 2),
+            "commission_rate_pct": commission_rate * 100,
         },
-        "recent_orders": [dict(r) for r in recent]
+        "recent_orders": [{
+            "order_id": o.get("id"),
+            "product_id": o.get("product_id"),
+            "product_name": o.get("product_name"),
+            "quantity": o.get("quantity") or 1,
+            "price_paise": amount_paise(o),
+            "status": o.get("status"),
+            "created_at": o.get("created_at"),
+        } for o in recent],
     }
 
 
