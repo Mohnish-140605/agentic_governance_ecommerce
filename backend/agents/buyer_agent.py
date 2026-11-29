@@ -146,6 +146,7 @@ class BuyerAgent:
                 "matched_count": matched_count,
                 "is_merchant_listing": selected.get("is_merchant_listing", False),
                 "stock": selected.get("stock", 0),
+                "vendor_id": selected.get("vendor_id") or "",
                 "merchant_trust_score": 99.4
             }
         )

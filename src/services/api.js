@@ -73,10 +73,12 @@ export async function searchOnlineProducts(query, limit = 6, filters = {}) {
 }
 
 // ── Agents ────────────────────────────────────────────────────────────────
-export async function sendAgentChat(query, userId = 'usr_priya', { explicitOrder = false } = {}) {
+export async function sendAgentChat(query, userId = 'usr_priya', { explicitOrder = false, locality } = {}) {
+  const payload = { query, user_id: userId, explicit_order: explicitOrder };
+  if (locality) payload.locality = locality;
   return _fetch('/api/agents/chat', {
     method: 'POST',
-    body: JSON.stringify({ query, user_id: userId, explicit_order: explicitOrder }),
+    body: JSON.stringify(payload),
   }, 30000, true);
 }
 

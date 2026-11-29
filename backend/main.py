@@ -213,6 +213,85 @@ async def health_check(request: Request):
     }
 
 
+def _resolve_offer_product_id(
+    product_id: str,
+    product_name: str = "",
+    preferred_vendor_id: Optional[str] = None,
+) -> str:
+    """Resolve a listing/catalog product_id to the canonical product_id in vendor_products."""
+    if marketplace_store.get_product_offers(product_id, include_out_of_stock=True):
+        return product_id
+    if product_name:
+        from .models.database import SessionLocal
+        from sqlalchemy import text
+        with SessionLocal() as session:
+            if preferred_vendor_id:
+                matched_pid = session.execute(text("""
+                    SELECT product_id FROM vendor_products
+                    WHERE vendor_id=:vid AND LOWER(product_name)=LOWER(:pname) AND status='active'
+                    LIMIT 1
+                """), {"vid": preferred_vendor_id, "pname": product_name}).scalar()
+                if matched_pid:
+                    return matched_pid
+            matched_pid = session.execute(text("""
+                SELECT product_id FROM vendor_products
+                WHERE LOWER(product_name)=LOWER(:pname) AND status='active'
+                LIMIT 1
+            """), {"pname": product_name}).scalar()
+            if matched_pid:
+                return matched_pid
+    return product_id
+
+
+def _allocate_and_link_order(
+    order_id: str,
+    product_id: str,
+    user_id: str,
+    buyer: Dict[str, Any],
+    product_name: str = "",
+    preferred_vendor_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Allocate a governed order to an eligible vendor and link the order row."""
+    resolved_pid = _resolve_offer_product_id(product_id, product_name, preferred_vendor_id)
+    alloc_result = allocate_order(
+        product_id=resolved_pid,
+        buyer=buyer,
+        order_id=order_id,
+        quantity=1,
+        user_id=user_id,
+        preferred_vendor_id=preferred_vendor_id,
+    )
+    from .models.database import SessionLocal
+    from sqlalchemy import text
+    if alloc_result.get("status") == "ALLOCATED":
+        v = alloc_result["vendor"]
+        with SessionLocal() as s:
+            s.execute(text("""
+                UPDATE orders SET vendor_id=:vid, vendor_name=:vname,
+                vendor_locality=:vloc, distance_km=:dist,
+                price_paise=:pp, allocation_id=:aid, status='allocated',
+                merchant=:vname, payment_status='pending'
+                WHERE id=:oid
+            """), {
+                "vid": v["vendor_id"],
+                "vname": v["store_name"],
+                "vloc": v["locality"],
+                "dist": v["distance_km"],
+                "pp": v["price_paise"],
+                "aid": alloc_result["allocation_id"],
+                "oid": order_id,
+            })
+            s.commit()
+        return alloc_result
+    if preferred_vendor_id:
+        with SessionLocal() as s:
+            s.execute(text("""
+                UPDATE orders SET vendor_id=:vid WHERE id=:oid
+            """), {"vid": preferred_vendor_id, "oid": order_id})
+            s.commit()
+    return alloc_result
+
+
 @app.post("/api/agents/chat")
 async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...)):
     """
@@ -251,6 +330,7 @@ async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...
 
     audit_logged = False
     order_recorded = False
+    allocation_result = None
     if gov_res and proposal:
         try:
             db.log_audit_record(
@@ -269,9 +349,13 @@ async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...
             )
             audit_logged = True
 
+            order_id = f"CRN-{proposal.proposal_id[-5:]}"
+            buyer_loc = resolve_buyer_location(payload)
+            preferred_vendor_id = (proposal.metadata or {}).get("vendor_id") or None
+
             if explicit_order and gov_res.decision == GovernanceDecision.AUTO_EXECUTE:
                 db.create_order(
-                    order_id=f"CRN-{proposal.proposal_id[-5:]}",
+                    order_id=order_id,
                     user_id=user_id,
                     product_id=proposal.product_id or "prod-001",
                     product_name=proposal.product_name or "Artisan Product",
@@ -279,13 +363,24 @@ async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...
                     price=proposal.requested_price,
                     merchant=proposal.merchant_id or "Verified Partner",
                     status="placed",
-                    destination="Jor Bagh, New Delhi",
+                    destination=buyer_loc.get("locality", "Bengaluru"),
                     sha256=gov_res.audit_hash
                 )
                 order_recorded = True
+                try:
+                    allocation_result = _allocate_and_link_order(
+                        order_id=order_id,
+                        product_id=proposal.product_id or "prod-001",
+                        user_id=user_id,
+                        buyer=buyer_loc,
+                        product_name=proposal.product_name or "",
+                        preferred_vendor_id=preferred_vendor_id,
+                    )
+                except Exception as alloc_err:
+                    _log("warning", "order_allocation_link_failed", error=str(alloc_err), order_id=order_id)
             elif explicit_order and gov_res.decision == GovernanceDecision.HUMAN_APPROVAL:
                 db.create_order(
-                    order_id=f"CRN-{proposal.proposal_id[-5:]}",
+                    order_id=order_id,
                     user_id=user_id,
                     product_id=proposal.product_id or "prod-001",
                     product_name=proposal.product_name or "Artisan Product",
@@ -293,11 +388,19 @@ async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...
                     price=proposal.requested_price,
                     merchant=proposal.merchant_id or "Verified Partner",
                     status="needs_ok",
-                    destination="Jor Bagh, New Delhi",
+                    destination=buyer_loc.get("locality", "Bengaluru"),
                     sha256=gov_res.audit_hash,
                     flag_reason=gov_res.reason_text
                 )
                 order_recorded = True
+                if preferred_vendor_id:
+                    from .models.database import SessionLocal
+                    from sqlalchemy import text
+                    with SessionLocal() as s:
+                        s.execute(text("UPDATE orders SET vendor_id=:vid WHERE id=:oid"), {
+                            "vid": preferred_vendor_id, "oid": order_id
+                        })
+                        s.commit()
         except Exception as db_err:
             _log("warning", "db_write_failed", error=str(db_err), correlation_id=correlation_id)
             if explicit_order and gov_res.decision in (
@@ -328,12 +431,16 @@ async def handle_agent_chat(request: Request, payload: Dict[str, Any] = Body(...
             audit_logged=audit_logged
         )
 
+    if allocation_result and allocation_result.get("status") == "ALLOCATED":
+        await notify_service.drain_outbox_once()
+
     # Fetch live online matches dynamically for the user's query
     live_online_products = product_fetcher.search_online_products(query, limit=5)
 
     return {
         "status": "success",
         "workflow_state": state,
+        "allocation": allocation_result,
         "live_online_products": live_online_products,
         "telemetry": {
             "total_latency_ms": t_total_ms,
@@ -608,10 +715,29 @@ async def handle_human_approval(request: ApprovalRequest):
     if request.decision.upper() == "APPROVE":
         if not db.update_order_status(order_id, "placed"):
             raise HTTPException(status_code=404, detail=f"Order {order_id} was not found.")
+        allocation_result = None
+        if not marketplace_store.get_allocation(order_id):
+            matching_order = next((o for o in db.get_orders() if o.get("id") == order_id), None)
+            if matching_order:
+                try:
+                    buyer_loc = resolve_buyer_location({"locality": matching_order.get("destination") or "Bengaluru"})
+                    allocation_result = _allocate_and_link_order(
+                        order_id=order_id,
+                        product_id=matching_order.get("product_id") or "",
+                        user_id=matching_order.get("user_id") or request.user_id,
+                        buyer=buyer_loc,
+                        product_name=matching_order.get("product_name") or "",
+                        preferred_vendor_id=matching_order.get("vendor_id") or None,
+                    )
+                    if allocation_result and allocation_result.get("status") == "ALLOCATED":
+                        await notify_service.drain_outbox_once()
+                except Exception as alloc_err:
+                    _log("warning", "approve_allocation_link_failed", error=str(alloc_err), order_id=order_id)
         return {
             "status": "AUTHORIZED",
             "message": f"Order #{request.proposal_id} approval recorded. Seller fulfillment remains pending.",
-            "execution_permitted": True
+            "execution_permitted": True,
+            "allocation": allocation_result,
         }
     else:
         if not db.update_order_status(order_id, "failed"):
@@ -913,8 +1039,12 @@ async def upload_merchant_catalog(
         # canonical ID from the normalized name, while each seller gets a unique
         # offer/listing ID. Existing distinct seller offers are preserved.
         canonical_id = prod.get("canonical_product_id") or prod["id"]
-        row_vendor_id = (prod.get("merchant_id") or assigned_vendor_id).strip()
-        row_merchant = (prod.get("merchant_name") or merchant).strip()
+        if not is_csv and (vendor_id or "").strip():
+            row_vendor_id = assigned_vendor_id
+            row_merchant = (merchant_name or "").strip() or prod.get("merchant_name") or merchant
+        else:
+            row_vendor_id = (prod.get("merchant_id") or assigned_vendor_id).strip()
+            row_merchant = (prod.get("merchant_name") or merchant).strip()
         prod_id = prod.get("id") if not is_csv else f"{row_vendor_id}-{prod.get('id')}"
         prod_name = prod["name"]
         price = float(prod["price"])
@@ -1049,6 +1179,15 @@ async def upload_merchant_catalog(
         ) from err
 
     _log("info", "pdf_catalog_uploaded", product_count=len(evaluated_products), merchant=merchant)
+
+    sla_monitor.record_transaction(
+        endpoint="/api/merchant/upload-catalog",
+        llm_latency_ms=0.0,
+        gov_latency_ms=0.5,
+        structured_valid=True,
+        governance_enforced=True,
+        audit_logged=True,
+    )
 
     return {
         "status": "success" if not rejected_products else "partial",
@@ -2025,6 +2164,7 @@ async def transcribe_voice(payload: Dict[str, Any] = Body(default={})):
     # Try local Whisper transcription if installed
     try:
         import whisper
+        
         # Local whisper base/tiny model is free & MIT licensed
         return {
             "status": "success",

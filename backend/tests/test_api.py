@@ -394,5 +394,66 @@ def test_ask_aria_ollama_qa():
     assert "provider" in data
 
 
+def test_pdf_upload_for_selected_vendor_and_governed_buyer_order_allocation(monkeypatch):
+    catalog_path = Path(__file__).resolve().parents[2] / "public" / "sample_merchant_catalog.pdf"
+    catalog_bytes = catalog_path.read_bytes()
+
+    def disable_external_search(*_args, **_kwargs):
+        raise RuntimeError("External search is disabled in this test.")
+
+    monkeypatch.setattr(product_fetcher.client, "get", disable_external_search)
+
+    upload_res = client.post(
+        "/api/merchant/upload-catalog",
+        files={"file": ("sample_merchant_catalog.pdf", catalog_bytes, "application/pdf")},
+        data={"vendor_id": "VEN-BLR-002", "merchant_name": "Koramangala Artisan Hub"},
+    )
+    assert upload_res.status_code == 200
+    assert upload_res.json()["count"] == 6
+
+    vendor_listings = client.get("/api/listings", params={"vendor_id": "VEN-BLR-002"}).json()
+    assert any(l["id"] == "SKU-AURA-801" and l["vendor_id"] == "VEN-BLR-002" for l in vendor_listings)
+
+    offers_res = client.get("/api/products/prod-9a4cf0d8599150e7/offers", params={"locality": "Koramangala"})
+    assert offers_res.status_code == 200
+    assert any(o["vendor_id"] == "VEN-BLR-002" for o in offers_res.json()["eligible"])
+
+    chat_res = client.post(
+        "/api/agents/chat",
+        json={
+            "query": "Order Aura Pro Silent Mechanical Keyboard from VEN-BLR-002",
+            "user_id": "usr_e2e_buyer",
+            "explicit_order": True,
+            "locality": "Koramangala",
+        },
+    )
+    assert chat_res.status_code == 200
+    chat_data = chat_res.json()
+    assert chat_data["workflow_state"]["governance_result"]["decision"] == "AUTO_EXECUTE"
+    assert chat_data["allocation"]["status"] == "ALLOCATED"
+    assert chat_data["allocation"]["vendor"]["vendor_id"] == "VEN-BLR-002"
+
+    order_id = chat_data["allocation"]["order_id"]
+    inbox_res = client.get(
+        "/api/vendor/orders",
+        headers={"X-Cairn-Vendor-Id": "VEN-BLR-002"},
+    )
+    assert inbox_res.status_code == 200
+    inbox_orders = inbox_res.json()["orders"]
+    matched_order = next((o for o in inbox_orders if o["id"] == order_id), None)
+    assert matched_order is not None
+    assert matched_order["status"] == "allocated"
+    assert matched_order["is_legacy_seller_order"] is False
+    assert matched_order["allocation"]["vendor_id"] == "VEN-BLR-002"
+
+    ack_res = client.post(
+        f"/api/vendor/orders/{order_id}/acknowledge",
+        headers={"X-Cairn-Vendor-Id": "VEN-BLR-002"},
+    )
+    assert ack_res.status_code == 200
+    assert ack_res.json()["status"] == "ACKNOWLEDGED"
+
+
+
 
 

@@ -316,7 +316,7 @@ export default function Screen7_SellerHub({
           <div className="merchant-section-heading">
             <div><span className="merchant-section-kicker">CATALOG IMPORT</span><h2>Import product listings</h2><p>Upload your merchant catalog to create or update listings.</p></div>
           </div>
-          <PDFCatalogUploader onUploadSuccess={() => loadBackendData({ manual: true })} onShowToast={onShowToast} currentUser={currentUser} />
+          <PDFCatalogUploader onUploadSuccess={() => loadBackendData({ manual: true })} onShowToast={onShowToast} currentUser={currentUser} vendorId={vendorId} />
         </section>
 
       </main>

@@ -501,7 +501,10 @@ export default function Screen1_Home({
             qa_fallback: true,
           };
         })
-      : sendAgentChat(queryText, currentUser?.id || 'usr_priya', { explicitOrder: isExplicitBuy }).then(async (serverData) => {
+      : sendAgentChat(queryText, currentUser?.id || 'usr_priya', {
+          explicitOrder: isExplicitBuy,
+          locality: currentLocation?.city || currentLocation?.locality,
+        }).then(async (serverData) => {
           backendResponse = serverData;
           const proposal = serverData?.workflow_state?.proposal;
           const governance = serverData?.workflow_state?.governance_result;
@@ -534,7 +537,9 @@ export default function Screen1_Home({
                 id: serverOrderId,
                 item: serverProduct.name,
                 price: serverProduct.price,
-                status: governance.decision === 'HUMAN_APPROVAL' ? 'needs_ok' : 'placed',
+                status: governance.decision === 'HUMAN_APPROVAL'
+                  ? 'needs_ok'
+                  : (serverData?.allocation?.status === 'ALLOCATED' ? 'allocated' : 'placed'),
                 authorizedAt: new Date().toLocaleString(),
                 sha256: governance.audit_hash || null
               };

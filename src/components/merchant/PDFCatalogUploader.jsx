@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { UploadCloud, FileText, CheckCircle, AlertCircle, Loader2, Sparkles, Download } from 'lucide-react';
 import { uploadMerchantCatalog } from '../../services/api';
 
-export default function PDFCatalogUploader({ onUploadSuccess, onShowToast, currentUser }) {
+export default function PDFCatalogUploader({ onUploadSuccess, onShowToast, currentUser, vendorId: propVendorId }) {
   const [dragActive, setDragActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -51,7 +51,7 @@ export default function PDFCatalogUploader({ onUploadSuccess, onShowToast, curre
     setErrorMessage(null);
 
     try {
-      const vendorId = currentUser?.vendor_id || 'VEN-BLR-001';
+      const vendorId = propVendorId || currentUser?.vendor_id || 'VEN-BLR-001';
       const merchantName = currentUser?.store_name || currentUser?.name || 'Verified Artisan Merchant';
       const result = await uploadMerchantCatalog(selectedFile, vendorId, merchantName);
 

@@ -626,7 +626,7 @@ export default function App() {
             {activeScreen === 'seller_orders' && (
               <SellerOrderView
                 onShowToast={showToast}
-                vendorId={currentUser?.vendor_id || 'VEN-BLR-001'}
+                vendorId={currentUser?.vendor_id || merchantVendorId || 'VEN-BLR-001'}
               />
             )}
           </>
