@@ -1,6 +1,7 @@
 <div align="center">
 
 # 🪨 Cairn — Governed Agentic E-Commerce Platform
+Here is an attempt to be added as contributor
 
 **An enterprise-grade agentic e-commerce system where autonomous AI shopping is strictly governed by deterministic rule engines, cryptographic receipts, and human-in-the-loop safeguards.**
 
